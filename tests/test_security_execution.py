@@ -37,7 +37,7 @@ def test_policy_is_frozen_and_confined_paths_are_protected(tmp_path):
 def test_policy_protects_runtime_when_workspace_is_install(tmp_path):
     from agent_app.security import ExecutionPolicy, SecurityDenied
     policy = ExecutionPolicy(tmp_path, tmp_path, mode="confined")
-    for path in ("agent_app/security/policy.py", "pamu_eval/x.py", ".venv/bin/python", "pyproject.toml"):
+    for path in ("agent_app/security/policy.py", "eval_harness/x.py", "eval_harness/suites/regression.json", ".venv/bin/python", "pyproject.toml"):
         with pytest.raises(SecurityDenied):
             policy.check_path(tmp_path / path, write=True)
     assert policy.check_path(tmp_path / "example.py", write=True) == tmp_path / "example.py"

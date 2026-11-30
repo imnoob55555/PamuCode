@@ -34,7 +34,7 @@ def write_json(path, data):
 
 
 def code_identity():
-    paths = [p for directory in ('agent_app', 'pamu_eval') for p in (ROOT / directory).rglob('*.py')]
+    paths = [p for directory in ('agent_app', 'eval_harness') for p in (ROOT / directory).rglob('*.py')]
     paths.extend(ROOT / name for name in ('pyproject.toml', 'uv.lock'))
     result = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True)
     return {'commit': result.stdout.strip() if result.returncode == 0 else None,

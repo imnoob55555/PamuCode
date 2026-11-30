@@ -1,4 +1,4 @@
-"""Checkout-only evaluation CLI. Run with python -m pamu_eval."""
+"""Checkout-only evaluation CLI. Run with python -m eval_harness."""
 import argparse
 import json
 import sys
@@ -46,7 +46,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command in {'run', 'selftest'}:
-            suite = args.suite if args.command == 'run' else ROOT / 'evals' / 'regression.json'
+            suite = args.suite if args.command == 'run' else ROOT / 'eval_harness' / 'suites' / 'regression.json'
             overrides = {key: getattr(args, key) for key in ('model', 'protocol') if getattr(args, key, None)}
             result = run_suite(suite, args.output, repetitions=getattr(args, 'repetitions', 1),
                                resume=getattr(args, 'resume', False), config_overrides=overrides,

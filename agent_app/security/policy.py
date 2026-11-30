@@ -63,7 +63,7 @@ class ExecutionPolicy:
         # When developing in the install repository, retain ordinary source
         # editing while preventing modification of the running control plane.
         if self.install_root == self.workspace:
-            return tuple(self.install_root / name for name in ("agent_app", "pamu_eval", ".venv", "pyproject.toml", "uv.lock"))
+            return tuple(self.install_root / name for name in ("agent_app", "eval_harness", ".venv", "pyproject.toml", "uv.lock"))
         return (self.install_root,)
 
     def check_path(self, path: Path, *, write: bool = False) -> Path:

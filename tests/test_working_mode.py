@@ -173,6 +173,6 @@ def test_delegates_inherit_scope_and_cannot_use_stale_write_handler(runtime, mon
 
 def test_live_intent_suite_loads_with_existing_eval_runner():
     from pathlib import Path
-    from pamu_eval.suite import load_suite
-    suite = load_suite(Path(__file__).resolve().parents[1] / "evals" / "intent-live.json")
+    from eval_harness.suite import load_suite
+    suite = load_suite(Path(__file__).resolve().parents[1] / "eval_harness" / "suites" / "intent-live.json")
     assert len(suite["tasks"]) == 4

@@ -8,7 +8,7 @@ import pytest
 
 
 def test_external_grader_positive_and_negative(tmp_path):
-    from pamu_eval.grading import grade
+    from eval_harness.grading import grade
     checks = [{'type': 'file_contains', 'path': 'answer.txt', 'value': 'correct'}]
     assert grade(tmp_path, checks)['passed'] is False
     (tmp_path / 'answer.txt').write_text('correct')
@@ -18,13 +18,13 @@ def test_external_grader_positive_and_negative(tmp_path):
 
 
 def test_grader_rejects_escape(tmp_path):
-    from pamu_eval.grading import grade
+    from eval_harness.grading import grade
     with pytest.raises(ValueError):
         grade(tmp_path, [{'type': 'file_equals', 'path': '../secret', 'value': ''}])
 
 
 def test_supervisor_timeout_kills_descendants(tmp_path):
-    from pamu_eval.process import execute
+    from eval_harness.process import execute
     marker = tmp_path / 'orphan'
     code = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',sys.argv[1]]); time.sleep(10)"
     child = f"import time; from pathlib import Path; time.sleep(.7); Path({str(marker)!r}).write_text('bad')"
@@ -35,7 +35,7 @@ def test_supervisor_timeout_kills_descendants(tmp_path):
 
 
 def test_suite_fingerprint_tracks_fixture_and_rejects_duplicates(tmp_path):
-    from pamu_eval.suite import load_suite
+    from eval_harness.suite import load_suite
     (tmp_path / 'fixture').mkdir()
     suite = tmp_path / 'suite.json'
     task = {'id': 'edit', 'prompt': 'fix', 'fixture': 'fixture', 'checks': [{'type': 'file_exists', 'path': 'answer'}]}
@@ -49,7 +49,7 @@ def test_suite_fingerprint_tracks_fixture_and_rejects_duplicates(tmp_path):
 
 
 def test_report_preserves_denominator_and_unknown_usage():
-    from pamu_eval.reporting import summarize, compare
+    from eval_harness.reporting import summarize, compare
     rows = [
         {'task_id': 'a', 'repetition': 1, 'outcome': 'passed', 'usage': {'input_tokens': 5, 'output_tokens': 2}, 'duration_seconds': 1},
         {'task_id': 'b', 'repetition': 1, 'outcome': 'infra_error', 'usage': None, 'duration_seconds': 2},
@@ -64,7 +64,7 @@ def test_report_preserves_denominator_and_unknown_usage():
 
 
 def test_comparison_refuses_changed_task_definitions(tmp_path):
-    from pamu_eval.reporting import compare_campaigns
+    from eval_harness.reporting import compare_campaigns
     for name, prompt in [('base', 'first'), ('candidate', 'different')]:
         directory = tmp_path / name
         directory.mkdir()
@@ -74,14 +74,14 @@ def test_comparison_refuses_changed_task_definitions(tmp_path):
 
 
 def test_command_grader_records_exit_code_and_timeout(tmp_path):
-    from pamu_eval.grading import grade
+    from eval_harness.grading import grade
     result = grade(tmp_path, [{'type': 'command', 'argv': [sys.executable, '-c', 'raise SystemExit(3)']}])
     assert result['checks'][0]['exit_code'] == 3
     assert not result['passed']
 
 
 def test_suite_rejects_symlink_fixture(tmp_path):
-    from pamu_eval.suite import load_suite
+    from eval_harness.suite import load_suite
     fixture = tmp_path / 'fixture'
     fixture.mkdir()
     (fixture / 'escape').symlink_to(tmp_path / 'private')
@@ -92,8 +92,8 @@ def test_suite_rejects_symlink_fixture(tmp_path):
 
 
 def test_fingerprints_track_permissions_and_empty_directories(tmp_path):
-    from pamu_eval.suite import fixture_digest
-    from pamu_eval.evidence import workspace_hash
+    from eval_harness.suite import fixture_digest
+    from eval_harness.evidence import workspace_hash
     root = tmp_path / 'fixture'
     root.mkdir()
     script = root / 'script'
@@ -108,7 +108,7 @@ def test_fingerprints_track_permissions_and_empty_directories(tmp_path):
 
 
 def test_runner_isolates_repetitions_and_checks_resume_evidence(tmp_path):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     fixture = tmp_path / 'fixture'
     fixture.mkdir()
     (fixture / 'untouched').write_text('original')
@@ -147,8 +147,8 @@ out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
 
 
 def test_report_rejects_changed_manifest_denominator(tmp_path):
-    from pamu_eval.runner import run_suite
-    from pamu_eval.reporting import rebuild
+    from eval_harness.runner import run_suite
+    from eval_harness.reporting import rebuild
     fixture = tmp_path / 'fixture'
     fixture.mkdir()
     suite = tmp_path / 'suite.json'
@@ -164,7 +164,7 @@ def test_report_rejects_changed_manifest_denominator(tmp_path):
 
 
 def test_runner_resume_rejects_changed_fixture(tmp_path):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     fixture = tmp_path / 'fixture'
     fixture.mkdir()
     suite = tmp_path / 'suite.json'
@@ -177,7 +177,7 @@ def test_runner_resume_rejects_changed_fixture(tmp_path):
 
 
 def test_environment_identity_tracks_routing_without_secrets(monkeypatch):
-    from pamu_eval.runner import environment_identity
+    from eval_harness.runner import environment_identity
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'private-key')
     monkeypatch.setenv('ANTHROPIC_BASE_URL', 'https://first.invalid')
     first = environment_identity()
@@ -187,7 +187,7 @@ def test_environment_identity_tracks_routing_without_secrets(monkeypatch):
 
 
 def test_performance_command_emits_raw_fresh_process_samples(tmp_path):
-    from pamu_eval.performance import measure
+    from eval_harness.performance import measure
     result = measure(tmp_path, sizes=(10, 20), repetitions=2)
     assert len(result['samples']) == 4
     assert len({r['pid'] for r in result['samples']}) == 4
@@ -196,8 +196,8 @@ def test_performance_command_emits_raw_fresh_process_samples(tmp_path):
 
 
 def test_shipped_regression_runs_actual_headless_and_external_checks(tmp_path):
-    from pamu_eval.runner import ROOT, run_suite
-    result = run_suite(ROOT / 'evals' / 'regression.json', tmp_path / 'campaign', repetitions=2, jobs=2)
+    from eval_harness.runner import ROOT, run_suite
+    result = run_suite(ROOT / 'eval_harness' / 'suites' / 'regression.json', tmp_path / 'campaign', repetitions=2, jobs=2)
     assert result['total'] == 4 and result['passed'] == 4
     for task in ('write-and-verify', 'recover-tool-error'):
         for repetition in (1, 2):
@@ -207,7 +207,7 @@ def test_shipped_regression_runs_actual_headless_and_external_checks(tmp_path):
 
 
 def test_export_replay_roundtrip_and_refuses_interrupted_calls(tmp_path):
-    from pamu_eval.replay import export_replay
+    from eval_harness.replay import export_replay
     response = {'content': [{'type': 'text', 'text': 'done'}], 'stop_reason': 'end_turn'}
     events = tmp_path / 'events.jsonl'
     rows = [{'type': 'model_request'}, {'type': 'model.completed', 'response': response, 'usage': {'input_tokens': 1, 'output_tokens': 2}}]

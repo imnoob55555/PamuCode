@@ -155,7 +155,7 @@ def _copy_export(name, archive):
 
 def _snapshot(root, source):
     # Only Python source is mounted; no .git, home, .env, .settings, caches, tests or checks.
-    for package in ('agent_app', 'pamu_eval'):
+    for package in ('agent_app', 'eval_harness'):
         for path in (root / package).rglob('*.py'):
             if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
                 raise ValueError('source snapshot must contain regular files')
@@ -224,7 +224,7 @@ def execute_docker(task, config, directory, root, identity):
                 '--mount', f'type=bind,source={source},target=/opt/pamu,readonly',
                 '--mount', f'type=bind,source={inputs},target=/inputs,readonly',
                 '--entrypoint=python3', identity['image_id'], '-c',
-                "import sys,runpy;sys.path.insert(0,'/opt/pamu');runpy.run_module('pamu_eval.container_entry',run_name='__main__')"]
+                "import sys,runpy;sys.path.insert(0,'/opt/pamu');runpy.run_module('eval_harness.container_entry',run_name='__main__')"]
         try:
             # A named container can exist even if the client times out during create.
             created = True

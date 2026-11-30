@@ -239,17 +239,17 @@ pamu run --task-file /tmp/task.txt --output /tmp/pamu-run \
 
 结果写到输出目录的 `events.jsonl` 和 `result.json`。跑完不代表任务做对了，token 统计也不是精确的费用上限。
 
-源码里的 `pamu_eval` 是评测工具，不随运行时一起打包：
+源码里的 `eval_harness/` 是评测工具，用例在 `eval_harness/suites/`，不随运行时一起打包：
 
 ```bash
-uv run python -m pamu_eval selftest --output /tmp/pamu-selftest
-uv run python -m pamu_eval run evals/regression.json \
+uv run python -m eval_harness selftest --output /tmp/pamu-selftest
+uv run python -m eval_harness run eval_harness/suites/regression.json \
   --output /tmp/pamu-regression --repetitions 3 --jobs 2
-uv run python -m pamu_eval report /tmp/pamu-regression
-uv run python -m pamu_eval compare /tmp/pamu-baseline /tmp/pamu-candidate
+uv run python -m eval_harness report /tmp/pamu-regression
+uv run python -m eval_harness compare /tmp/pamu-baseline /tmp/pamu-candidate
 ```
 
-`evals/regression.json` 离线回放，测的是运行时机制。`evals/live.json` 和 `evals/intent-live.json` 需要真实模型，用 `--model` 和 `--protocol` 指定。另外还有回放导出、性能采样、SWE-bench 预测导出和 Harbor/Terminal-Bench 桥接，这些只是适配器，不代表跑过官方评测。
+`eval_harness/suites/regression.json` 离线回放，测的是运行时机制。`eval_harness/suites/live.json` 和 `eval_harness/suites/intent-live.json` 需要真实模型，用 `--model` 和 `--protocol` 指定。另外还有回放导出、性能采样、SWE-bench 预测导出和 Harbor/Terminal-Bench 桥接，这些只是适配器，不代表跑过官方评测。
 
 ## 安全
 
@@ -278,7 +278,7 @@ CLI 与终端界面
 | `agent_app/tools/` | 工具定义、注册、分发和钩子 |
 | `agent_app/security/` | 执行策略、文件访问和 Shell 边界 |
 | `agent_app/features/` | 会话、技能、记忆、任务和协作 |
-| `pamu_eval/`、`evals/` | 评测工具和用例，仅在源码中 |
+| `eval_harness/` | 评测工具，用例在 `suites/`，仅在源码中 |
 
 Logo、标题和欢迎提示在 `agent_app/branding.py` 里改。
 

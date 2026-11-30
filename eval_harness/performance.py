@@ -18,7 +18,7 @@ def measure(output, *, sizes=(100, 1000), repetitions=5):
     samples = []
     for size in sizes:
         for _ in range(repetitions):
-            run = subprocess.run([sys.executable, '-m', 'pamu_eval.perf_worker', str(size)],
+            run = subprocess.run([sys.executable, '-m', 'eval_harness.perf_worker', str(size)],
                                  cwd=ROOT, env={**os.environ, 'PYTHONPATH': str(ROOT)},
                                  capture_output=True, text=True, check=True, timeout=30)
             samples.append(json.loads(run.stdout))

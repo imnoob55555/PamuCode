@@ -239,17 +239,17 @@ pamu run --task-file /tmp/task.txt --output /tmp/pamu-run \
 
 Results go to `events.jsonl` and `result.json` in the output directory. A finished run does not prove the task was done correctly, and token accounting is not a precise cost cap.
 
-The checkout includes `pamu_eval`, an evaluation harness that is not shipped with the runtime:
+The checkout includes `eval_harness/`, an evaluation harness with its cases in `eval_harness/suites/`; it is not shipped with the runtime:
 
 ```bash
-uv run python -m pamu_eval selftest --output /tmp/pamu-selftest
-uv run python -m pamu_eval run evals/regression.json \
+uv run python -m eval_harness selftest --output /tmp/pamu-selftest
+uv run python -m eval_harness run eval_harness/suites/regression.json \
   --output /tmp/pamu-regression --repetitions 3 --jobs 2
-uv run python -m pamu_eval report /tmp/pamu-regression
-uv run python -m pamu_eval compare /tmp/pamu-baseline /tmp/pamu-candidate
+uv run python -m eval_harness report /tmp/pamu-regression
+uv run python -m eval_harness compare /tmp/pamu-baseline /tmp/pamu-candidate
 ```
 
-`evals/regression.json` replays offline and measures runtime mechanisms. `evals/live.json` and `evals/intent-live.json` need a real model, selected with `--model` and `--protocol`. There are also replay export, performance sampling, SWE-bench prediction export, and a Harbor/Terminal-Bench bridge. These are adapters only and do not mean an official benchmark has been run.
+`eval_harness/suites/regression.json` replays offline and measures runtime mechanisms. `eval_harness/suites/live.json` and `eval_harness/suites/intent-live.json` need a real model, selected with `--model` and `--protocol`. There are also replay export, performance sampling, SWE-bench prediction export, and a Harbor/Terminal-Bench bridge. These are adapters only and do not mean an official benchmark has been run.
 
 ## Security
 
@@ -278,7 +278,7 @@ CLI and terminal UI
 | `agent_app/tools/` | Tool schemas, registry, dispatch, and hooks |
 | `agent_app/security/` | Execution policy, file access, and shell boundary |
 | `agent_app/features/` | Sessions, skills, memory, tasks, and collaboration |
-| `pamu_eval/`, `evals/` | Evaluation harness and cases, checkout only |
+| `eval_harness/` | Evaluation harness, cases in `suites/`, checkout only |
 
 The logo, title, and welcome hints live in `agent_app/branding.py`.
 

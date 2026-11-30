@@ -10,7 +10,7 @@ import pytest
 
 
 def test_swe_patch_includes_new_files_and_excludes_state(tmp_path):
-    from pamu_eval.adapters.swebench import capture_patch
+    from eval_harness.adapters.swebench import capture_patch
     def git(*args):
         return subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
     git('init', '-q')
@@ -29,7 +29,7 @@ def test_swe_patch_includes_new_files_and_excludes_state(tmp_path):
 
 
 def test_swe_export_rejects_missing_and_duplicate_predictions(tmp_path):
-    from pamu_eval.adapters.swebench import export_predictions
+    from eval_harness.adapters.swebench import export_predictions
     output = tmp_path / 'predictions.jsonl'
     row = {'instance_id': 'repo__repo-1', 'model_name_or_path': 'pamu/model', 'model_patch': ''}
     export_predictions([row], output)
@@ -41,7 +41,7 @@ def test_swe_export_rejects_missing_and_duplicate_predictions(tmp_path):
 
 
 def test_swe_patch_preserves_crlf(tmp_path):
-    from pamu_eval.adapters.swebench import capture_patch
+    from eval_harness.adapters.swebench import capture_patch
     def git(*args, **kwargs):
         return subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True, **kwargs)
     git('init', '-q')
@@ -58,7 +58,7 @@ def test_swe_patch_preserves_crlf(tmp_path):
 
 
 def test_atif_contains_calls_and_observations():
-    from pamu_eval.adapters.trajectory import to_atif
+    from eval_harness.adapters.trajectory import to_atif
     events = [
         {'type': 'tool.started', 'tool_call_id': 't1', 'name': 'write_file', 'input': {'path': 'a'}},
         {'type': 'tool.completed', 'tool_call_id': 't1', 'output': 'ok'},
@@ -70,7 +70,7 @@ def test_atif_contains_calls_and_observations():
 
 
 def test_atif_refuses_missing_tool_observation():
-    from pamu_eval.adapters.trajectory import to_atif
+    from eval_harness.adapters.trajectory import to_atif
     with pytest.raises(ValueError):
         to_atif([{'type': 'tool.started', 'tool_call_id': 't', 'name': 'bash', 'input': {}}], {'final_answer': ''}, model='m')
 
@@ -102,7 +102,7 @@ def test_harbor_bridge_uses_declared_connection_and_return_code(tmp_path, monkey
         module = ModuleType(name)
         module.__dict__.update(attrs)
         monkeypatch.setitem(sys.modules, name, module)
-    source = Path(__file__).resolve().parents[1] / 'pamu_eval' / 'adapters' / 'harbor.py'
+    source = Path(__file__).resolve().parents[1] / 'eval_harness' / 'adapters' / 'harbor.py'
     spec = importlib.util.spec_from_file_location('harbor_bridge_contract', source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

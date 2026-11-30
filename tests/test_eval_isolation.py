@@ -37,7 +37,7 @@ def suite_file(tmp_path, *, replay=True, command=False):
 @pytest.mark.parametrize('name,kind', [('../escape', tarfile.REGTYPE), ('/escape', tarfile.REGTYPE),
     ('x', tarfile.SYMTYPE), ('x', tarfile.LNKTYPE), ('x', tarfile.FIFOTYPE), ('x', tarfile.CHRTYPE)])
 def test_export_rejects_unsafe_tar(tmp_path, name, kind):
-    from pamu_eval.isolation import extract_export
+    from eval_harness.isolation import extract_export
     path = tmp_path / 'export.tar'
     path.write_bytes(archive((name, kind, b'bad')))
     with pytest.raises(ValueError, match='export'):
@@ -46,7 +46,7 @@ def test_export_rejects_unsafe_tar(tmp_path, name, kind):
 
 
 def test_export_bounds_files_and_bytes_and_never_follows_existing_links(tmp_path):
-    from pamu_eval.isolation import extract_export
+    from eval_harness.isolation import extract_export
     path = tmp_path / 'export.tar'
     path.write_bytes(archive(('answer', tarfile.REGTYPE, b'correct')))
     with pytest.raises(ValueError, match='export'):
@@ -64,7 +64,7 @@ def test_export_bounds_files_and_bytes_and_never_follows_existing_links(tmp_path
 
 
 def test_docker_requires_pin_replay_and_file_grading_before_contacting_daemon(tmp_path, monkeypatch):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     def forbidden(*args, **kwargs):
         pytest.fail('must validate before contacting Docker')
     monkeypatch.setattr(subprocess, 'run', forbidden)
@@ -82,7 +82,7 @@ def test_docker_requires_pin_replay_and_file_grading_before_contacting_daemon(tm
 
 
 def test_isolated_file_grader_rejects_symlinks_and_special_files(tmp_path):
-    from pamu_eval.grading import grade
+    from eval_harness.grading import grade
     secret = tmp_path / 'secret'
     secret.write_text('private')
     root = tmp_path / 'workspace'
@@ -153,7 +153,7 @@ class FakeDocker:
 
 
 def test_docker_fake_end_to_end_contract_manifest_and_resume(tmp_path, monkeypatch):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     docker = FakeDocker()
     docker.install(monkeypatch)
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'do-not-forward')
@@ -192,7 +192,7 @@ def test_docker_fake_end_to_end_contract_manifest_and_resume(tmp_path, monkeypat
 
 @pytest.mark.parametrize('mode', ['running', 'cleanup_failure'])
 def test_docker_never_grades_or_seals_on_failed_stop_or_cleanup(tmp_path, monkeypatch, mode):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     docker = FakeDocker(**{mode: True})
     docker.install(monkeypatch)
     output = tmp_path / 'campaign'
@@ -204,7 +204,7 @@ def test_docker_never_grades_or_seals_on_failed_stop_or_cleanup(tmp_path, monkey
 
 
 def test_no_docker_binary_never_falls_back_to_local(tmp_path, monkeypatch):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     def absent(*args, **kwargs):
         raise FileNotFoundError('docker')
     monkeypatch.setattr(subprocess, 'run', absent)
@@ -213,7 +213,7 @@ def test_no_docker_binary_never_falls_back_to_local(tmp_path, monkeypatch):
 
 
 def test_docker_refuses_image_environment_and_implicit_volumes(tmp_path, monkeypatch):
-    from pamu_eval.isolation import backend_identity
+    from eval_harness.isolation import backend_identity
     for config in ({'Env': ['ANTHROPIC_API_KEY=embedded']}, {'Volumes': {'/data': {}}}):
         monkeypatch.setattr(subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(
             a[0], 0, json.dumps([{'Id': IMAGE, 'Config': config}]), ''))
@@ -222,7 +222,7 @@ def test_docker_refuses_image_environment_and_implicit_volumes(tmp_path, monkeyp
 
 
 def test_docker_checks_daemon_enforcement_before_start(tmp_path, monkeypatch):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     docker = FakeDocker()
     original = docker.__call__
     def altered(argv, **kwargs):
@@ -241,7 +241,7 @@ def test_docker_checks_daemon_enforcement_before_start(tmp_path, monkeypatch):
 
 
 def test_docker_timeout_is_recorded_after_stopping_and_cleanup(tmp_path, monkeypatch):
-    from pamu_eval.runner import run_suite
+    from eval_harness.runner import run_suite
     docker = FakeDocker()
     original = docker.__call__
     def timeout(argv, **kwargs):
@@ -260,7 +260,7 @@ def test_docker_timeout_is_recorded_after_stopping_and_cleanup(tmp_path, monkeyp
 
 
 def test_docker_cli_exposes_backend_and_pin(tmp_path, monkeypatch):
-    from pamu_eval import __main__ as cli
+    from eval_harness import __main__ as cli
     captured = {}
     def run(*args, **kwargs):
         captured.update(kwargs)
@@ -271,7 +271,7 @@ def test_docker_cli_exposes_backend_and_pin(tmp_path, monkeypatch):
 
 
 def test_docker_client_searches_standard_install_paths_without_ambient_path(monkeypatch):
-    from pamu_eval.isolation import docker_environment
+    from eval_harness.isolation import docker_environment
     monkeypatch.setenv('PATH', '/attacker/bin')
     paths = docker_environment()['PATH'].split(':')
     assert '/usr/local/bin' in paths and '/opt/homebrew/bin' in paths
