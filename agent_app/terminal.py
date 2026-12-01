@@ -160,6 +160,7 @@ class TerminalUI:
         self.branch = ""
         self._entry_index = None
         self.notice = ""
+        self.draft = ""
         self._notice_deadline = 0.0
         self._notice_timer = None
         self._active_app = None
@@ -465,6 +466,9 @@ class TerminalUI:
 
     def prompt(self) -> str:
         buffer = Buffer(multiline=False, history=self.history)
+        if self.draft:
+            buffer.text, self.draft = self.draft, ""
+            buffer.cursor_position = len(buffer.text)
         index = 0
         hidden = False
         mention_index = 0
@@ -586,6 +590,10 @@ class TerminalUI:
                 mention_hidden = True
             else:
                 hidden = True
+
+        @bindings.add("escape", "escape", filter=Condition(lambda: not buffer.text))
+        def rewind(event):
+            event.app.exit(result="/rewind")
 
         @bindings.add("enter")
         def accept(event):

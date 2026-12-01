@@ -30,6 +30,7 @@ SLASH_COMMANDS = (
     SlashCommand("/memory", "[forget <路径>]", "查看或删除记忆笔记"),
     SlashCommand("/dream", "", "回顾近期会话，整理和修正记忆"),
     SlashCommand("/undo", "", "撤销上一轮通过文件工具做的修改"),
+    SlashCommand("/rewind", "", "回滚到之前的某条消息，可同时恢复文件（双击 Esc）"),
     SlashCommand("/stop", "<后台任务编号 | all>", "停止指定后台命令或全部后台命令"),
     SlashCommand("/help", "", "显示命令帮助", ("/h",)),
     SlashCommand("/plan", "", "进入规划模式，只读探索并制定计划"),

@@ -569,3 +569,71 @@ raise SystemExit(main(argv=['resume'], credentials_path=Path(sys.argv[1])))
             process.wait(timeout=2)
         os.close(slave)
         os.close(master)
+
+
+def test_double_escape_rewinds_conversation_and_files_then_prefills_the_prompt(tmp_path):
+    project = Path(__file__).resolve().parents[1]
+    script = '''
+from pathlib import Path
+from types import SimpleNamespace as NS
+from agent_app.bootstrap import build_runtime
+from agent_app.cli import main
+from agent_app.config import AppConfig
+
+class Adapter:
+    calls = 0
+    def create_streaming(self, **kwargs):
+        self.calls += 1
+        if self.calls % 2:
+            text = kwargs['messages'][-1]['content']
+            return NS(stop_reason='tool_use', content=[NS(type='tool_use', id=f'w{self.calls}', name='write_file',
+                      input={'path': 'a.txt', 'content': text})])
+        print(f'TURN_DONE_{self.calls}', flush=True)
+        return NS(stop_reason='end_turn', content=[NS(type='text', text=f'TURN_DONE_{self.calls}')])
+    def create(self, **kwargs):
+        return NS(content=[])
+
+config = AppConfig.from_env(Path.cwd(), environ={'MODEL_ID': 'fake'})
+runtime = build_runtime(config, None, adapter=Adapter())
+main(argv=[], runtime_factory=lambda: runtime, credentials_path=Path('fake-credentials.json'),
+     start_threads=lambda _: [], stop_threads=lambda *_: None)
+print('HISTORY', len(runtime.session.history), flush=True)
+'''
+    master, slave = pty.openpty()
+    process = subprocess.Popen([sys.executable, '-c', script], cwd=tmp_path,
+        env={**os.environ, 'PYTHONPATH': str(project), 'NO_COLOR': '1'}, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    output = bytearray()
+    deadline = time.monotonic() + 15
+    try:
+        for prompt, done in ((b'first', b'TURN_DONE_2'), (b'second', b'TURN_DONE_4')):
+            start = len(output)
+            _read_until(master, output, PROMPT, deadline, start=start)
+            os.write(master, prompt + b'\r')
+            _read_until(master, output, b'Apply change? [y/N]', deadline, start=start)
+            os.write(master, b'y\r')
+            _read_until(master, output, done, deadline, start=start)
+        assert (tmp_path / 'a.txt').read_text() == 'second'
+        start = len(output)
+        _read_until(master, output, PROMPT, deadline, start=start)
+        os.write(master, b'\x1b\x1b')
+        _read_until(master, output, '回滚到哪条消息之前'.encode(), deadline, start=start)
+        assert 'second（改了 1 个文件）'.encode() in output[start:]
+        os.write(master, b'\r')
+        _read_until(master, output, '回滚对话和文件'.encode(), deadline, start=start)
+        os.write(master, b'\r')
+        _read_until(master, output, '已回滚到「second」之前'.encode(), deadline, start=start)
+        assert (tmp_path / 'a.txt').read_text() == 'first'
+        start = len(output)
+        _read_until(master, output, PROMPT, deadline, start=start)
+        _read_until(master, output, b'second', deadline, start=start)
+        os.write(master, b'\x03')
+        os.write(master, b'/quit\r')
+        _read_until(master, output, b'HISTORY 4', deadline, start=start)
+        process.wait(timeout=3)
+    finally:
+        os.close(master)
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
+    assert process.returncode == 0

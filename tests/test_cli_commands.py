@@ -263,7 +263,9 @@ def test_run_agent_turn_keeps_slash_commands_out_of_history(monkeypatch):
     assert runtime.session.history == []
 
     cli.run_agent_turn(runtime, "普通问题")
-    assert runtime.session.history == [{"role": "user", "content": "普通问题"}]
+    [message] = runtime.session.history
+    assert message.pop("_pamu_id")
+    assert message == {"role": "user", "content": "普通问题"}
 
 
 def test_slash_status_shows_provider_and_model(capsys):

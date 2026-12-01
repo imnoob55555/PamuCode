@@ -127,27 +127,36 @@ class FileCheckpoints:
         turns = self.turns()
         return turns[0] if turns else None
 
-    def files(self, directory: Path) -> list[str]:
-        return sorted((self._load(directory) or {}).get("files", {}))
+    def files(self, *directories: Path) -> list[str]:
+        return sorted({relative for directory in directories for relative in (self._load(directory) or {}).get("files", {})})
 
-    def conflicts(self, directory: Path) -> list[str]:
-        """Files whose current content differs from what that turn left behind."""
-        files = (self._load(directory) or {}).get("files", {})
-        return sorted(relative for relative, entry in files.items()
+    def conflicts(self, *directories: Path) -> list[str]:
+        """Files whose current content differs from what the newest of these turns left behind."""
+        latest = {}
+        for directory in directories:
+            for relative, entry in (self._load(directory) or {}).get("files", {}).items():
+                latest.setdefault(relative, entry)
+        return sorted(relative for relative, entry in latest.items()
                       if "after" in entry and _digest(self.workspace / relative) != entry["after"])
 
-    def restore(self, directory: Path) -> list[str]:
-        """Put every file back as it was before the turn, then forget the turn."""
-        files = (self._load(directory) or {}).get("files", {})
-        for relative, entry in files.items():
-            target = self.workspace / relative
-            if entry.get("existed"):
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(directory / entry["blob"], target)
-            else:
-                target.unlink(missing_ok=True)
-        shutil.rmtree(directory, ignore_errors=True)
-        return sorted(files)
+    def restore(self, *directories: Path) -> list[str]:
+        """Put every file back as it was before the oldest turn, then forget the turns.
+
+        ``directories`` must be ordered newest first so older originals win.
+        """
+        restored = set()
+        for directory in directories:
+            files = (self._load(directory) or {}).get("files", {})
+            for relative, entry in files.items():
+                target = self.workspace / relative
+                if entry.get("existed"):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(directory / entry["blob"], target)
+                else:
+                    target.unlink(missing_ok=True)
+            shutil.rmtree(directory, ignore_errors=True)
+            restored.update(files)
+        return sorted(restored)
 
     def _prune(self) -> None:
         for directory in self.turns()[self.keep:]:

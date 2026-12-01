@@ -15,7 +15,7 @@ Version 0.1.0 is experimental and requires Python 3.13 or newer.
 - `/login` saves several services locally; `/model` switches between the models of every configured service.
 - A rounded prompt box with slash suggestions, `@` file completion, and input history. The footer shows workspace, git branch, context usage, model, thinking level, and work mode.
 - Tool calls render as `● Read(path)` with a `⎿` summary line, and edits show `+added −removed`. Streamed Markdown is formatted line by line with syntax-highlighted code blocks.
-- Planning and execution modes, `/undo` for file changes, resumable sessions, context compaction, and pinned constraints.
+- Planning and execution modes, `/undo` for file changes, `/rewind` for the conversation, resumable sessions, context compaction, and pinned constraints.
 - Cross-session memory with offline consolidation, todos, shared tasks, scheduled jobs, background commands, subagents, teammates, and Git worktrees.
 - Tool hooks, an MCP discovery scaffold, bounded headless execution, and an evaluation harness.
 
@@ -112,6 +112,7 @@ Ollama needs no key. Compatible services accept an optional `OPENAI_COMPATIBLE_A
 | `/resume [--last \| ID]` | Switch to another saved session |
 | `/delete` | Delete the current session after confirmation and exit |
 | `/undo` | Undo the previous turn's file-tool changes |
+| `/rewind` | Go back to an earlier message, optionally restoring files; also double-press Esc on an empty prompt |
 | `/memory [forget <path>]` | List or delete memory notes |
 | `/dream` | Review recent sessions and consolidate memory |
 | `/background` / `/stop <ID \| all>` | List or stop background commands |
@@ -119,7 +120,7 @@ Ollama needs no key. Compatible services accept an optional `OPENAI_COMPATIBLE_A
 | `/help` / `/h` | Show the command list |
 | `/quit` | Exit |
 
-Arrow keys move through suggestions, Tab completes, Enter submits, and Esc closes menus. Menus also accept the number of an entry. Type `@` to browse workspace files; paths with spaces are quoted for you. Exit with `/quit` or by pressing Ctrl+C twice within a second.
+Arrow keys move through suggestions, Tab completes, Enter submits, Esc closes menus, and Esc twice on an empty prompt opens `/rewind`. Menus also accept the number of an entry. Type `@` to browse workspace files; paths with spaces are quoted for you. Exit with `/quit` or by pressing Ctrl+C twice within a second.
 
 ## Usage
 
@@ -139,9 +140,13 @@ New sessions start in execution mode. `/plan` restricts the agent to reading fil
 
 Execution mode does not authorize unrelated changes, pushes, or deployments. Limits you state in conversation depend on the model following them, so use `/plan` when you need read-only access enforced.
 
-### Undo
+### Undo and rewind
 
 Before a turn first changes a file through `write_file` or `edit_file`, PamuCode saves the original under `.pamu/checkpoints/`. `/undo` lists the files from the most recent turn and restores them after confirmation (files created in that turn are removed). Run it again to go further back. If a file was edited again afterwards, you get a warning first. Changes made by shell commands cannot be undone. Each session keeps the last 20 turns.
+
+`/rewind` (or Esc twice on an empty prompt) lists the messages you sent, newest first, with the number of files each one changed. After you pick one, you can rewind the conversation and files together, only the conversation, or only the files. Rewinding the conversation removes that message and everything after it, puts the todo list back to how it was when the message was sent, and places the message in the input box so you can edit and resend it. Rewinding files restores every file the file tools changed from that point on, with a warning first if a file was edited again afterwards.
+
+A rewind cannot undo shell commands, background tasks, teammates, or memory notes. If the removed part of the conversation used such tools, the confirmation lists them, and the model gets a note asking it to check the actual state. Messages that were compacted away cannot be rewound to.
 
 ### Project instructions
 

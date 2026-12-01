@@ -52,6 +52,7 @@ SLASH_HELP = help_text()
 LOGIN_HINT = "尚未配置模型服务，请输入 /login 选择供应商、服务地址和模型。"
 SHUTDOWN = "Shutting down PamuCode…"
 UNDO_SCOPE = "（/undo 只覆盖 write_file/edit_file 的修改，Shell 命令造成的改动不会被撤销。）"
+REWIND_SCOPE = "（文件只恢复 write_file/edit_file 的修改，Shell 命令造成的改动不会被撤销。）"
 
 
 def notify_or_print(ui, message: str, *, print_fn=print) -> None:
@@ -94,10 +95,13 @@ def run_agent_turn(runtime, user_query: str | None = None) -> None:
     if user_query and not user_query.lstrip().startswith("/"):
         from datetime import datetime
         from uuid import uuid4
+        from .features.rewind import remember_turn_start
+        request_id = str(uuid4())
         if hasattr(runtime.session, 'context_state'):
-            runtime.session.context_state['current_request'] = {'id': str(uuid4()), 'text': user_query}
+            runtime.session.context_state['current_request'] = {'id': request_id, 'text': user_query}
             runtime.session.context_state['turn_time'] = datetime.now().isoformat(timespec='seconds')
-        runtime.session.history.append({"role": "user", "content": user_query})
+            remember_turn_start(runtime.session, request_id)
+        runtime.session.history.append({"role": "user", "content": user_query, "_pamu_id": request_id})
     try:
         checkpoint(runtime, status="running")
         run_agent_loop(runtime)
@@ -453,7 +457,7 @@ def run_command(
 def handle_slash_command(runtime, query: str, *, credentials_path=None,
                          client_factory=None, print_fn=print, ui=None):
     """Keep model changes and their durable checkpoint in one agent transaction."""
-    mutating = query.strip().partition(" ")[0] in ("/model", "/provider", "/thinking", "/context", "/compact", "/skill", "/undo")
+    mutating = query.strip().partition(" ")[0] in ("/model", "/provider", "/thinking", "/context", "/compact", "/skill", "/undo", "/rewind")
     lock = getattr(runtime, "agent_lock", None) if mutating else None
     with lock if lock is not None else nullcontext():
         fields = ("provider", "protocol", "base_url", "primary_model", "fallback_model", "thinking_level")
@@ -467,6 +471,56 @@ def handle_slash_command(runtime, query: str, *, credentials_path=None,
         if mutating and before != after:
             checkpoint(runtime)
         return result
+
+
+def _rewind_command(runtime, ui, print_fn) -> None:
+    from .features.rewind import FILE_TOOLS, plan_rewind, rewind, rewind_points
+    from .features.session_codec import safe_preview
+    points = rewind_points(runtime.session.history)
+    if not points:
+        notify_or_print(ui, '没有可以回滚的消息。', print_fn=print_fn)
+        return
+    if ui is None:
+        print_fn('请在交互终端使用 /rewind 并确认。')
+        return
+    checkpoints = getattr(runtime, 'checkpoints', None)
+    edited = {turn.name: len(checkpoints.files(turn)) for turn in checkpoints.turns()} if checkpoints is not None else {}
+    choices = [(str(position), safe_preview(point.text, 60) + (f"（改了 {edited[point.id]} 个文件）" if point.id in edited else ''))
+               for position, point in enumerate(points)]
+    selected = ui.choose('回滚到哪条消息之前？选中的消息和它之后的对话会被撤回', choices)
+    if selected is None:
+        notify_or_print(ui, '已取消回滚。', print_fn=print_fn)
+        return
+    plan = plan_rewind(runtime, points[int(selected)])
+    preview = safe_preview(plan.point.text, 40)
+    title = f"回滚到「{preview}」之前"
+    if plan.files:
+        title += f"\n这之后通过文件工具修改过 {len(plan.files)} 个文件：{'、'.join(plan.files)}"
+    if plan.conflicts:
+        title += f"\n注意：{'、'.join(plan.conflicts)} 在那之后又被修改过，回滚文件会覆盖这些修改。"
+    if plan.files and plan.incomplete:
+        title += "\n更早的文件修改记录不完整，部分文件可能无法恢复。"
+    uncovered = [name for name in plan.side_effects if name not in FILE_TOOLS]
+    if uncovered:
+        title += f"\n这之后还调用过 {', '.join(uncovered)}，它们造成的改动不会被撤销。"
+    actions = ([('both', '回滚对话和文件'), ('conversation', '只回滚对话，保留文件'), ('files', '只回滚文件，保留对话')]
+               if plan.files else [('conversation', '回滚对话')])
+    action = ui.choose(title, actions + [('cancel', '取消')])
+    if action in (None, 'cancel'):
+        notify_or_print(ui, '已取消回滚。', print_fn=print_fn)
+        return
+    try:
+        restored = rewind(runtime, plan, conversation=action != 'files', files=action != 'conversation')
+    except OSError as error:
+        notify_or_print(ui, f'恢复文件失败，对话保持不变：{error}', print_fn=print_fn)
+        return
+    lines = [theme.success(f"已回滚到「{preview}」之前。" if action != 'files' else '已恢复文件。')]
+    if restored:
+        lines.append('已恢复：' + '、'.join(restored) + f'\n{REWIND_SCOPE}')
+    if action != 'files' and hasattr(ui, 'draft'):
+        ui.draft = plan.point.text
+        lines.append(theme.paint('原消息已放回输入框，可以修改后重新发送。', 'muted'))
+    print_fn('\n'.join(lines))
 
 
 def _handle_slash_command(
@@ -509,6 +563,12 @@ def _handle_slash_command(
                                         '[用户执行了 /undo] 以下文件已恢复到上一轮修改之前：' + '、'.join(restored)})
         checkpoint(runtime)
         print_fn(theme.success('已撤销：' + '、'.join(restored)) + f'\n{UNDO_SCOPE}')
+        return
+    if command == '/rewind':
+        if runtime is None:
+            notify_or_print(ui, LOGIN_HINT, print_fn=print_fn)
+            return
+        _rewind_command(runtime, ui, print_fn)
         return
     if command == '/memory':
         if runtime is None:
