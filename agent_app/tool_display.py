@@ -26,6 +26,7 @@ TITLES = {
     "write_file": "Write",
     "edit_file": "Update",
     "glob": "Search",
+    "grep": "Grep",
     "load_skill": "Skill",
     "task": "Task",
     "todo_write": "Update Todos",
@@ -88,7 +89,7 @@ def arguments(name: str, tool_input) -> str:
             return f"{path} · from line {offset + 1}"
         return path
     key = {"bash": "command", "write_file": "path", "edit_file": "path", "glob": "pattern",
-           "load_skill": "name", "task": "description", "history_search": "query",
+           "grep": "pattern", "load_skill": "name", "task": "description", "history_search": "query",
            "history_read": "ref", "compact": "focus", "transcript_search": "query",
            "transcript_read": "session"}.get(name)
     if name == "memory":
@@ -156,6 +157,12 @@ def summary(name: str, tool_input, content: str) -> str:
             return "No matches"
         count = _count_lines(content)
         return f"Found {count} file{'s' if count != 1 else ''}"
+    if name == "grep":
+        if content.strip() == "(no matches)":
+            return "No matches"
+        count = sum(1 for line in content.splitlines() if line != "--" and not line.startswith("... ("))
+        unit = "file" if tool_input.get("files_only") else "line"
+        return f"Found {count} {unit}{'s' if count != 1 else ''}"
     if name == "load_skill":
         return f"Loaded skill {tool_input.get('name', '')}"
     if name == "history_search":

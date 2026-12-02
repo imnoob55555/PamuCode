@@ -17,7 +17,7 @@ PamuCode 是一个用 Python 写的终端编程智能体。它把模型驱动的
 - 工具调用以 `● Read(path)` 加 `⎿` 摘要行显示，编辑会给出 `+新增 −删除` 行数；流式 Markdown 逐行渲染，代码块带语法高亮。
 - 规划模式和执行模式、`/undo` 撤销文件修改、`/rewind` 回滚对话、可恢复的会话、上下文压缩和固定约束。
 - 跨会话记忆与离线整理、待办、共享任务、定时任务、后台命令、子智能体、队友协作和 Git worktree。
-- 工具钩子、MCP 发现框架，以及有预算限制的无界面执行和评测工具。
+- 工具钩子、stdio MCP 服务器接入，以及有预算限制的无界面执行和评测工具。
 
 ## 快速开始
 
@@ -199,6 +199,20 @@ Read the diff, identify defects, and report findings before editing.
 
 项目自带的技能（工作区里那三个目录）会进入系统提示，所以要你先信任才加载。第一次发现时 PamuCode 会列出来问你，之后也可以用 `/skill trust`。信任记录按工作区保存在 `~/.pamu/trusted_workspaces.json`，项目技能有增改时会重新询问。用户级技能始终信任。
 
+### 文件工具
+
+`read_file` 输出带行号（`行号<Tab>内容`）。`grep` 按正则搜索文件内容，会跳过二进制文件、`.git`、`.pamu` 和依赖或缓存目录，规划模式下也能用。`edit_file` 要求 `old_text` 在文件里只出现一次，出现多次时会报错，除非设置 `replace_all`。Shell 命令退出码非零时，结果末尾会附上 `[exit code N]`，并作为错误结果返回给模型；前台命令默认 120 秒超时，模型可以通过 `timeout` 参数放宽到最多 600 秒。模型在同一次回复里连续调用 `read_file`、`glob`、`grep` 时，这些调用会并发执行。
+
+### MCP 服务器
+
+在 `~/.pamu/mcp.json` 里声明 stdio 类型的 MCP 服务器：
+
+```json
+{"mcpServers": {"github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_TOKEN": "..."}}}}
+```
+
+只读取这一个用户级文件，工作区里的配置不会让 PamuCode 启动进程。模型用 `connect_mcp` 按需连接服务器，连接后服务器的工具以 `mcp__<服务器>__<工具>` 的名字提供。没有声明 `readOnlyHint` 的工具都按可能有破坏性处理，每次调用前都会询问。服务器的 stderr 写到 `.pamu/logs/mcp-<服务器>.log`，退出时服务器进程会被关闭。没有配置任何服务器时，`connect_mcp` 不会提供给模型。
+
 ### 后台与定时
 
 后台命令和队友独立于当前对话运行。`/background` 查看，`/stop <ID>` 或 `/stop all` 停止。
@@ -230,11 +244,12 @@ Read the diff, identify defects, and report findings before editing.
 | `PAMU_TRUST_PROJECT_SKILLS` | 设为 `1` 时不询问直接加载项目技能 |
 | `PAMU_AUTO_MEMORY` | `on`（默认）或 `off`：关闭后模型只读记忆，退出时不自动整理 |
 | `PAMU_SHELL_APPROVAL` | `ask`（默认）或 `auto`。`auto` 会不经询问运行除被拒命令以外的所有 Shell 命令，有风险 |
+| `PAMU_PROMPT_CACHE` | `auto`（默认）、`on` 或 `off`。Anthropic Messages 协议的提示缓存：`auto` 只在官方 Anthropic 地址开启；兼容服务支持 `cache_control` 时可设为 `on` |
 | `LOG_LEVEL` | 日志级别 |
 
 ## 无界面执行与评测
 
-`pamu run` 用和交互模式相同的循环执行一个任务，带明确的预算，工具只有 `bash`、`read_file`、`write_file`、`edit_file` 和 `glob`，可以用 `--allow-tool` 进一步缩小。它只从进程环境变量读供应商配置，不读保存的凭证和 `.settings`。
+`pamu run` 用和交互模式相同的循环执行一个任务，带明确的预算，工具只有 `bash`、`read_file`、`write_file`、`edit_file`、`glob` 和 `grep`，可以用 `--allow-tool` 进一步缩小。它只从进程环境变量读供应商配置，不读保存的凭证和 `.settings`。
 
 ```bash
 pamu run --task-file /tmp/task.txt --output /tmp/pamu-run \

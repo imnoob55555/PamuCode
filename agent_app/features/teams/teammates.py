@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ... import theme
 from ...logging_setup import get_logger
-from ...tools.executor import TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit
+from ...tools.executor import TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit, is_error_output
 
 LOGGER = get_logger("pamu.teams.teammates")
 
@@ -274,7 +274,7 @@ def spawn_teammate_thread(
                                 output = handler(**block.input, cwd=cwd)
                             else:
                                 output = handler(**block.input)
-                            is_error = block.name in retrieval_handlers and str(output).startswith("Error:")
+                            is_error = is_error_output(output)
                         result = {"type": "tool_result", "tool_use_id": block.id, "content": str(output)}
                         if is_error:
                             result["is_error"] = True

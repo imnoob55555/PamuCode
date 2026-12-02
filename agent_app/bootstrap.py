@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -55,6 +56,7 @@ from .tools.registry import ToolRegistry
 from .security import ExecutionPolicy, ShellExecutor, child_environment
 
 INSTALL_ROOT = Path(__file__).resolve().parents[1]
+SUBAGENT_TOOLS = ("bash", "read_file", "write_file", "edit_file", "glob", "grep")
 GLOBAL_SETTINGS_PATH = Path.home() / ".pamu" / ".settings"
 CREDENTIALS_PATH = auth_store.CREDENTIALS_PATH
 TEAM_GUARDED_TOOLS = {"bash", "write_file"}
@@ -284,7 +286,11 @@ def build_runtime(
     message_bus = team_bus.MessageBus(config.mailbox_dir)
     protocols = team_protocol.ProtocolStore()
     team_state = teammates.TeamState()
-    mcp_state = mcp.MCPState()
+    from .features.mcp_stdio import load_server_configs, server_factories
+    mcp_configs, mcp_warning = load_server_configs(config_module.USER_HOME / ".pamu" / "mcp.json")
+    if mcp_warning:
+        print(mcp_warning, file=sys.stderr)
+    mcp_state = mcp.MCPState(servers=server_factories(mcp_configs, config.workdir, config.logs_dir))
     worktree_state = worktrees.WorktreeState(
         workdir=config.workdir,
         root=config.worktrees_dir,
@@ -295,9 +301,9 @@ def build_runtime(
     shell_executor = ShellExecutor(policy, report=None if config.headless else show_shell_status)
     hooks = HookRegistry()
     def security_hook(block):
-        if block.name in {"read_file", "write_file", "edit_file"}:
+        if block.name in {"read_file", "write_file", "edit_file", "grep"}:
             try:
-                builtin.safe_path(config.workdir, block.input.get("path", ""), getattr(block, "cwd", None), policy=policy, write=block.name != "read_file")
+                builtin.safe_path(config.workdir, block.input.get("path", "." if block.name == "grep" else ""), getattr(block, "cwd", None), policy=policy, write=block.name in {"write_file", "edit_file"})
             except (ValueError, PermissionError) as exc:
                 return f"Permission denied: {exc}"
         return None
@@ -317,16 +323,22 @@ def build_runtime(
         hooks.register("ToolResult", display.result)
     registry = ToolRegistry()
 
-    def run_bash(command, run_in_background=False, cwd=None):
-        timeout = 120 if shell_deadline is None else max(.001, shell_deadline - time.monotonic())
+    def run_bash(command, run_in_background=False, cwd=None, timeout=None):
+        timeout = builtin.bash_timeout(timeout)
+        if shell_deadline is not None:
+            timeout = min(timeout, max(.001, shell_deadline - time.monotonic()))
         return builtin.run_bash(config.workdir, command, run_in_background, cwd, executor=shell_executor, timeout=timeout, json_output=config.headless)
 
     from .core.context_materials import remember_file, remember_skill
 
+    # read_file may run on several worker threads at once (core.loop.PARALLEL_TOOLS).
+    materials_lock = threading.Lock()
+
     def run_read(path, offset=0, limit=None, cwd=None):
         output = builtin.run_read(config.workdir, path, offset, limit, cwd, policy=policy)
         if policy.mode != 'confined' and not output.startswith("Error:"):
-            remember_file(session, config.workdir, path, offset=offset, limit=limit, cwd=cwd)
+            with materials_lock:
+                remember_file(session, config.workdir, path, offset=offset, limit=limit, cwd=cwd)
         return output
 
     session_persistence = SessionPersistence(config.workdir)
@@ -356,9 +368,9 @@ def build_runtime(
             remember_file(session, config.workdir, path, cwd=cwd)
         return output
 
-    def run_edit(path, old_text, new_text, cwd=None):
+    def run_edit(path, old_text, new_text, replace_all=False, cwd=None):
         output = checkpointed(
-            lambda: builtin.run_edit(config.workdir, path, old_text, new_text, cwd, policy=policy), path, cwd,
+            lambda: builtin.run_edit(config.workdir, path, old_text, new_text, cwd, policy=policy, replace_all=replace_all), path, cwd,
         )
         if policy.mode != 'confined' and not output.startswith("Error:"):
             remember_file(session, config.workdir, path, cwd=cwd)
@@ -366,6 +378,11 @@ def build_runtime(
 
     def run_glob(pattern, cwd=None):
         return builtin.run_glob(config.workdir, pattern, cwd, policy=policy)
+
+    def run_grep(pattern, path=".", glob=None, case_insensitive=False, files_only=False, context=0,
+                 max_results=builtin.DEFAULT_GREP_RESULTS, cwd=None):
+        return builtin.run_grep(config.workdir, pattern, path, glob, case_insensitive, files_only, context,
+                                max_results, cwd, policy=policy)
     def run_skill(name):
         if policy.mode == "confined":
             return "Error: load_skill is unavailable in confined mode"
@@ -381,6 +398,7 @@ def build_runtime(
         "write_file": run_write,
         "edit_file": run_edit,
         "glob": run_glob,
+        "grep": run_grep,
         "load_skill": run_skill,
     }
     from .working_mode import guard_handler
@@ -583,7 +601,7 @@ def build_runtime(
     subagent_tools = [
         schema
         for schema in builtin.BUILTIN_TOOL_SCHEMAS
-        if schema["name"] in {"bash", "read_file", "write_file", "edit_file", "glob"}
+        if schema["name"] in SUBAGENT_TOOLS
     ]
 
     def spawn_subagent(description: str) -> str:
@@ -604,7 +622,7 @@ def build_runtime(
             config,
             subagent_system + "\n\n" + delegated_scope(session),
             subagent_tools,
-            {name: builtin_handlers[name] for name in ("bash", "read_file", "write_file", "edit_file", "glob")},
+            {name: builtin_handlers[name] for name in SUBAGENT_TOOLS},
             hooks,
             model=primary,
             context=delegate,
@@ -686,7 +704,8 @@ def build_default_runtime(*, credentials_path: Path | None = None, session_selec
     # Omit the official Anthropic URL to retain its established SDK injection API.
     client_url = None if spec.name == "anthropic" and resolved.base_url == spec.base_url else resolved.base_url
     client = build_client(spec, resolved.api_key, base_url=client_url, auth_token=resolved.auth_token)
-    adapter = build_adapter(spec, client, progress=terminal_progress, base_url=resolved.base_url, keyless=not resolved.api_key)
+    adapter = build_adapter(spec, client, progress=terminal_progress, base_url=resolved.base_url, keyless=not resolved.api_key,
+                            prompt_cache=environment.get("PAMU_PROMPT_CACHE") or "auto")
     config = AppConfig.from_env(INSTALL_ROOT, Path.cwd().resolve(),
                                 {**environment, "MODEL_ID": resolved.model})
     thinking = _saved_thinking(auth_store.get_login(credentials, spec.name))

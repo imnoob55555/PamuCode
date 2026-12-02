@@ -52,6 +52,7 @@ def test_state_with_something_to_act_on_offers_each_group(runtime):
     runtime.scheduler.jobs["job"] = object()
     runtime.bus.send("worker", "lead", "hi")
     (runtime.worktrees.root / "feature").mkdir(parents=True)
+    runtime.mcp.servers["docs"] = lambda: None
     assert FOLLOW_UPS <= offered(runtime)
 
 

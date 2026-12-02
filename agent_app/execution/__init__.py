@@ -144,7 +144,7 @@ class TrackedAdapter:
         return self._request(True, **kwargs)
 
 
-DEFAULT_TOOLS = frozenset({'bash','read_file','write_file','edit_file','glob'})
+DEFAULT_TOOLS = frozenset({'bash','read_file','write_file','edit_file','glob','grep'})
 
 
 def execute(*, task, workdir, output, model, protocol, max_model_calls=30, max_tool_calls=100, max_tokens=100000, timeout=300, replay=None, allowed_tools=None, sandbox=None):
@@ -191,7 +191,8 @@ def execute(*, task, workdir, output, model, protocol, max_model_calls=30, max_t
             if resolved.protocol != protocol:
                 raise ValueError('selected provider protocol does not match --protocol')
             client = build_client(resolved.spec, resolved.api_key, base_url=resolved.base_url, auth_token=resolved.auth_token)
-            adapter = build_adapter(resolved.spec, client, base_url=resolved.base_url, keyless=not resolved.api_key)
+            adapter = build_adapter(resolved.spec, client, base_url=resolved.base_url, keyless=not resolved.api_key,
+                                    prompt_cache=environment.get('PAMU_PROMPT_CACHE') or 'auto')
             provider, base_url = resolved.spec.name, resolved.base_url
         tracked = TrackedAdapter(adapter, ledger)
         config = AppConfig.from_env(INSTALL_ROOT, Path(workdir), {'MODEL_ID':model, 'PAMU_SANDBOX':mode})
@@ -237,10 +238,10 @@ def execute(*, task, workdir, output, model, protocol, max_model_calls=30, max_t
             hooks = HookRegistry()
             def pre(block):
                 ledger.tool(block)
-                if block.name in {'read_file', 'write_file', 'edit_file'}:
+                if block.name in {'read_file', 'write_file', 'edit_file', 'grep'}:
                     from ..tools.builtin import safe_path
                     try:
-                        safe_path(config.workdir, block.input.get('path', ''), policy=policy, write=block.name != 'read_file')
+                        safe_path(config.workdir, block.input.get('path', '.' if block.name == 'grep' else ''), policy=policy, write=block.name in {'write_file', 'edit_file'})
                     except (ValueError, PermissionError) as exc:
                         ledger.event('policy_denied', name=block.name)
                         raise ExecutionStop('policy_denied', 'protected_path') from exc

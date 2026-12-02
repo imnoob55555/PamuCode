@@ -341,3 +341,59 @@ def test_streaming_adapter_forwards_thinking_payload():
     )
 
     assert captured["thinking"] == payload
+
+
+def test_prompt_cache_marks_tools_stable_system_and_moves_dynamic_state_after_last_block():
+    from agent_app.core.prompt import SystemPrompt
+
+    captured = {}
+    client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: captured.update(kwargs) or object()))
+    adapter = AnthropicAdapter(client, prompt_cache=True)
+    history = [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "echo", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+    ]
+
+    adapter.create(system=SystemPrompt("stable rules", "todos: x"), messages=history, model="m",
+                   max_tokens=10, tools=[{"name": "a"}, {"name": "b"}])
+
+    ephemeral = {"type": "ephemeral"}
+    assert captured["system"] == [{"type": "text", "text": "stable rules", "cache_control": ephemeral}]
+    assert captured["tools"] == [{"name": "a"}, {"name": "b", "cache_control": ephemeral}]
+    assert captured["messages"][0] == {"role": "user", "content": "hello"}
+    assert captured["messages"][-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "ok", "cache_control": ephemeral},
+        {"type": "text", "text": "<system-reminder>\ntodos: x\n</system-reminder>"},
+    ]
+    assert history[-1]["content"] == [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]
+
+
+def test_prompt_cache_keeps_plain_system_cached_and_is_off_by_default():
+    captured = {}
+    client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: captured.update(kwargs) or object()))
+
+    AnthropicAdapter(client, prompt_cache=True).create(
+        system="plain", messages=[{"role": "user", "content": "hi"}], model="m", max_tokens=10, tools=[])
+    assert captured["system"] == [{"type": "text", "text": "plain", "cache_control": {"type": "ephemeral"}}]
+    assert captured["messages"] == [{"role": "user", "content": [
+        {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]}]
+    assert captured["tools"] == []
+
+    AnthropicAdapter(client).create(
+        system="plain", messages=[{"role": "user", "content": "hi"}], model="m", max_tokens=10, tools=[])
+    assert captured["system"] == "plain"
+
+
+def test_prompt_cache_auto_only_enables_official_anthropic_endpoint():
+    from agent_app.adapters.providers import PROVIDERS, build_adapter, prompt_cache_enabled
+
+    anthropic, deepseek = PROVIDERS["anthropic"], PROVIDERS["deepseek"]
+    assert prompt_cache_enabled(anthropic)
+    assert not prompt_cache_enabled(anthropic, "https://proxy.example/anthropic")
+    assert not prompt_cache_enabled(deepseek)
+    assert prompt_cache_enabled(deepseek, setting="on")
+    assert not prompt_cache_enabled(anthropic, setting="off")
+    assert not prompt_cache_enabled(PROVIDERS["openai"], setting="on")
+    assert build_adapter(anthropic, object()).prompt_cache is True
+    assert build_adapter(deepseek, object()).prompt_cache is False

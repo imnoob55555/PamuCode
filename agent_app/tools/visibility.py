@@ -14,6 +14,7 @@ FOLLOW_UP_TOOLS = {
     "tasks": ("list_tasks", "get_task", "claim_task", "complete_task"),
     "cron": ("list_crons", "cancel_cron"),
     "worktrees": ("remove_worktree", "keep_worktree"),
+    "mcp": ("connect_mcp",),
 }
 
 
@@ -43,7 +44,12 @@ def _worktrees(runtime):
     return root.exists() and any(path.is_dir() for path in root.iterdir())
 
 
-CHECKS = {"team": _team, "tasks": _tasks, "cron": _cron, "worktrees": _worktrees}
+def _mcp(runtime):
+    with runtime.mcp.lock:
+        return bool(runtime.mcp.servers or runtime.mcp.clients)
+
+
+CHECKS = {"team": _team, "tasks": _tasks, "cron": _cron, "worktrees": _worktrees, "mcp": _mcp}
 
 
 def _used_tools(history):

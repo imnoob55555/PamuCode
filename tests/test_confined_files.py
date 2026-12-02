@@ -41,7 +41,7 @@ def test_confined_files_support_nested_create_and_edit(tmp_path):
     policy = ExecutionPolicy(tmp_path, tmp_path / 'install', mode='confined')
     assert builtin.run_write(tmp_path, 'a/b/file', 'before', policy=policy).startswith('Wrote')
     assert builtin.run_edit(tmp_path, 'a/b/file', 'before', 'after', policy=policy).startswith('Edited')
-    assert builtin.run_read(tmp_path, 'a/b/file', policy=policy) == 'after'
+    assert builtin.run_read(tmp_path, 'a/b/file', policy=policy) == '1\tafter'
 
 
 def test_confined_context_does_not_reopen_cached_files(tmp_path, monkeypatch):

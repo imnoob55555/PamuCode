@@ -165,7 +165,21 @@ def build_client(
     return client
 
 
-def build_adapter(spec, client, *, progress=None, base_url=None, keyless=False):
+def prompt_cache_enabled(spec, base_url=None, setting="auto") -> bool:
+    """Whether Anthropic Messages requests carry cache_control breakpoints.
+
+    ``auto`` only enables them for the official Anthropic endpoint; compatible
+    services may reject the field, so users opt in with ``on`` there.
+    """
+    if spec.protocol != "anthropic_messages":
+        return False
+    setting = (setting or "auto").strip().lower()
+    if setting in ("on", "off"):
+        return setting == "on"
+    return spec.name == "anthropic" and (base_url or spec.base_url).rstrip("/") == PROVIDERS["anthropic"].base_url
+
+
+def build_adapter(spec, client, *, progress=None, base_url=None, keyless=False, prompt_cache="auto"):
     from .common import null_progress
     from .openai_responses import OpenAIResponsesAdapter
     from .openai_chat import OpenAIChatAdapter
@@ -179,6 +193,8 @@ def build_adapter(spec, client, *, progress=None, base_url=None, keyless=False):
     }
     origin = f"{spec.name}@{(base_url or spec.base_url).rstrip('/')}"
     options = {"omit_auth": keyless} if spec.protocol in ("openai_responses", "openai_chat") else {}
+    if spec.protocol == "anthropic_messages":
+        options["prompt_cache"] = prompt_cache_enabled(spec, base_url, prompt_cache)
     return adapters[spec.protocol](client, progress or null_progress, origin=origin, **options)
 
 
@@ -238,7 +254,8 @@ def apply_provider(
         openai_factory=openai_factory,
         httpx_factory=httpx_factory,
     )
-    adapter = build_adapter(spec, client, progress=progress, base_url=base_url, keyless=not api_key)
+    adapter = build_adapter(spec, client, progress=progress, base_url=base_url, keyless=not api_key,
+                            prompt_cache=getattr(getattr(runtime, "config", None), "prompt_cache", "auto"))
     router = runtime.model
     if router is None:
         raise RuntimeError("runtime is missing its model router")

@@ -10,7 +10,7 @@ from agent_app.cli import handle_slash_command, run_agent_turn
 from agent_app.config import AppConfig
 from agent_app.core.context import build_context
 from agent_app.core.context_manager import compact, context_control
-from agent_app.features.mcp import connect_mcp
+from agent_app.features.mcp import MOCK_SERVERS, connect_mcp
 from agent_app.working_mode import switch_mode, working_mode
 
 
@@ -60,7 +60,8 @@ def test_mode_command_before_first_message_is_persisted(runtime):
 def test_plan_blocks_adversarial_model_calls_before_dispatch(runtime, name, args):
     path = runtime.config.workdir / "answer.txt"
     path.write_text("old")
-    connect_mcp(runtime.mcp, "deploy")
+    runtime.mcp.servers.update(MOCK_SERVERS)
+    assert connect_mcp(runtime.mcp, "deploy").startswith("Connected")
     switch_mode(runtime, "plan")
     runtime.llm.responses = [ModelResponse([ToolUseBlock("call-1", name, args)], "tool_use"), answer()]
     run_agent_turn(runtime, "Investigate only; do not modify anything.")
@@ -176,3 +177,11 @@ def test_live_intent_suite_loads_with_existing_eval_runner():
     from eval_harness.suite import load_suite
     suite = load_suite(Path(__file__).resolve().parents[1] / "eval_harness" / "suites" / "intent-live.json")
     assert len(suite["tasks"]) == 4
+
+
+def test_plan_mode_can_search_file_contents(runtime):
+    (runtime.config.workdir / "answer.txt").write_text("needle here\n")
+    switch_mode(runtime, "plan")
+    _, handlers = runtime.tools.snapshot()
+    assert handlers["grep"](pattern="needle") == "answer.txt:1:needle here"
+    assert "grep" in {t["name"] for t in runtime.tools.snapshot()[0]}

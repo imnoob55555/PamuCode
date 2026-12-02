@@ -11,6 +11,7 @@ def test_compact_schema_is_registered_without_normal_handler():
             "write_file",
             "edit_file",
             "glob",
+            "grep",
             "load_skill",
         )
     }

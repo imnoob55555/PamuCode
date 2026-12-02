@@ -59,7 +59,7 @@ def test_compact_schema_omits_handler_from_snapshot():
 
 def test_owner_registrars_own_schemas_and_bind_feature_dependencies():
     dependency_names = [
-        "bash", "read_file", "write_file", "edit_file", "glob", "load_skill",
+        "bash", "read_file", "write_file", "edit_file", "glob", "grep", "load_skill",
         "todo_write", "create_task", "list_tasks", "get_task", "claim_task",
         "complete_task", "schedule_cron", "list_crons", "cancel_cron",
         "spawn_teammate", "send_message", "check_inbox", "request_shutdown",
@@ -78,13 +78,13 @@ def test_owner_registrars_own_schemas_and_bind_feature_dependencies():
     teammate_runtime.register_team_tools(registry, dependencies)
     worktrees_feature.register_worktree_tools(registry, dependencies, object())
     subagent_runtime.register_subagent_tool(registry, dependencies)
-    mcp_state = mcp_feature.MCPState()
+    mcp_state = mcp_feature.MCPState(servers=dict(mcp_feature.MOCK_SERVERS))
     mcp_feature.register_mcp_connection_tool(registry, mcp_state)
 
     tools, registered_handlers = registry.snapshot()
     names = [tool["name"] for tool in tools]
     assert names == [
-        "bash", "read_file", "write_file", "edit_file", "glob", "load_skill",
+        "bash", "read_file", "write_file", "edit_file", "glob", "grep", "load_skill",
         "compact", "todo_write", "create_task", "list_tasks", "get_task",
         "claim_task", "complete_task", "schedule_cron", "list_crons",
         "cancel_cron", "spawn_teammate", "send_message", "check_inbox",
@@ -101,7 +101,7 @@ def test_owner_registrars_own_schemas_and_bind_feature_dependencies():
 
 
 def test_mcp_collision_rolls_back_connection_and_snapshots_are_independent():
-    state = mcp_feature.MCPState()
+    state = mcp_feature.MCPState(servers=dict(mcp_feature.MOCK_SERVERS))
     registry = ToolRegistry()
     registry.register(tool_schema("mcp__docs__search"), lambda: "builtin")
 

@@ -20,11 +20,56 @@ def is_deepseek_messages_endpoint(origin: str) -> bool:
     return endpoint.rstrip('/') == DEEPSEEK_MESSAGES_URL
 
 
+EPHEMERAL = {"type": "ephemeral"}
+
+
+def _with_cache_control(block):
+    return {**block, "cache_control": dict(EPHEMERAL)}
+
+
+def cached_payload(system, history, tools):
+    """Place cache_control breakpoints on tools, the stable system prefix and the conversation.
+
+    A system prompt that separates stable and dynamic sections (core.prompt.SystemPrompt)
+    sends the dynamic part as a reminder after the last cached message block, so
+    per-call state such as todos or recent file evidence never invalidates the prefix.
+    """
+    tools = [*tools[:-1], _with_cache_control(tools[-1])] if tools else tools
+    stable = getattr(system, "stable", None)
+    dynamic = getattr(system, "dynamic", "") if stable is not None else ""
+    if stable is None:
+        stable = system
+    history = [dict(message) for message in history]
+    last = history[-1] if history else None
+    if last is not None and last.get("role") == "user":
+        content = last["content"]
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+        if blocks:
+            blocks[-1] = _with_cache_control(blocks[-1])
+            if dynamic:
+                blocks.append({"type": "text", "text": f"<system-reminder>\n{dynamic}\n</system-reminder>"})
+                dynamic = ""
+            last["content"] = blocks
+    system_blocks = []
+    if stable:
+        system_blocks.append(_with_cache_control({"type": "text", "text": str(stable)}))
+    if dynamic:
+        system_blocks.append({"type": "text", "text": dynamic})
+    return system_blocks or system, history, tools
+
+
 @dataclass(frozen=True, slots=True)
 class AnthropicAdapter:
     client: Any
     progress: Callable[[str], AbstractContextManager] = null_progress
     origin: str = ""
+    prompt_cache: bool = False
+
+    def _payload(self, system, messages, tools, model):
+        history = anthropic_history(messages, origin=self.origin, model=model)
+        if not self.prompt_cache:
+            return system, history, tools
+        return cached_payload(system, history, tools)
 
     def project_request(self, *, system, messages, tools, model):
         return {'system': system, 'messages': anthropic_history(messages, origin=self.origin, model=model), 'tools': tools}
@@ -44,9 +89,10 @@ class AnthropicAdapter:
         tools,
         thinking=None,
     ):
+        system, history, tools = self._payload(system, messages, tools, model)
         request = {
             "model": model,
-            "messages": anthropic_history(messages, origin=self.origin, model=model),
+            "messages": history,
             "max_tokens": max_tokens,
         }
         if system is not None:
@@ -68,10 +114,11 @@ class AnthropicAdapter:
         tools,
         thinking=None,
     ):
+        system, history, tools = self._payload(system, messages, tools, model)
         request = {
             "model": model,
             "system": system,
-            "messages": anthropic_history(messages, origin=self.origin, model=model),
+            "messages": history,
             "tools": tools,
             "max_tokens": max_tokens,
         }

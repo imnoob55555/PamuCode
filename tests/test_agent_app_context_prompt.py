@@ -81,3 +81,14 @@ def test_append_user_text_blocks_extends_the_latest_user_message():
             {"type": "text", "text": "second"},
         ],
     }]
+
+
+def test_system_prompt_keeps_changing_state_after_the_stable_prefix():
+    from agent_app.core.prompt import assemble_system_prompt
+
+    first = assemble_system_prompt({"workspace": "/w", "project_rules": "rules", "todos": "a", "current_time": "t1"})
+    second = assemble_system_prompt({"workspace": "/w", "project_rules": "rules", "todos": "b", "current_time": "t2"})
+
+    assert first.stable == second.stable and "rules" in first.stable
+    assert "Current session todos:\na" in first.dynamic and "t1" in first.dynamic
+    assert str(first) == f"{first.stable}\n\n{first.dynamic}"

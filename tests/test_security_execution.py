@@ -238,7 +238,7 @@ def test_default_runtime_file_tools_refuse_secrets_but_read_persisted_output(tmp
         _, handlers = runtime.tools.snapshot()
         assert handlers["read_file"](".env").startswith("Error:")
         assert "fake" not in handlers["read_file"](".env")
-        assert handlers["read_file"](".pamu/task_outputs/tool-results/call.txt") == "persisted"
+        assert handlers["read_file"](".pamu/task_outputs/tool-results/call.txt") == "1\tpersisted"
         assert handlers["write_file"](".git/hooks/pre-commit", "evil").startswith("Error:")
         assert ".env" not in handlers["glob"](".*")
     finally:

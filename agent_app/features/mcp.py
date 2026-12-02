@@ -1,4 +1,8 @@
-"""Explicit MCP connection state, mock discovery, and snapshot composition."""
+"""Explicit MCP connection state, server discovery, and snapshot composition.
+
+Production servers come from ``features.mcp_stdio``; the in-process demo servers
+below (``MOCK_SERVERS``) are only used when a caller passes them explicitly.
+"""
 
 from __future__ import annotations
 
@@ -32,18 +36,28 @@ class MCPClient:
 
 @dataclass(slots=True)
 class MCPState:
-    clients: dict[str, MCPClient] = field(default_factory=dict)
+    servers: dict[str, Callable[[], Any]] = field(default_factory=dict)
+    clients: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, dict] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 MCP_CONNECTION_TOOL_SCHEMA = {
     "name": "connect_mcp",
-    "description": "Connect to an MCP server (docs, deploy) and discover tools.",
+    "description": "Connect to a configured MCP server and discover its tools.",
     "input_schema": {"type": "object",
                      "properties": {"name": {"type": "string"}},
                      "required": ["name"]},
 }
+
+
+def connection_tool_schema(server_names) -> dict:
+    schema = deepcopy(MCP_CONNECTION_TOOL_SCHEMA)
+    names = sorted(server_names)
+    if names:
+        schema["description"] = f"Connect to a configured MCP server and discover its tools. Servers: {', '.join(names)}."
+        schema["input_schema"]["properties"]["name"]["enum"] = names
+    return schema
 
 
 def register_mcp_connection_tool(registry, mcp_state: Any) -> None:
@@ -53,10 +67,25 @@ def register_mcp_connection_tool(registry, mcp_state: Any) -> None:
             MCPState, mcp_state() if callable(mcp_state) else mcp_state
         )
 
+    servers = () if callable(mcp_state) else mcp_state.servers
     registry.register(
-        MCP_CONNECTION_TOOL_SCHEMA,
+        connection_tool_schema(servers),
         lambda name: connect_mcp(current_state(), name, registry.snapshot),
     )
+
+
+def close_mcp_clients(state: MCPState) -> None:
+    with state.lock:
+        clients = list(state.clients.values())
+        state.clients.clear()
+        state.metadata.clear()
+    for client in clients:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
 
 
 _DISALLOWED_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
@@ -95,19 +124,28 @@ MOCK_SERVERS = {"docs": _mock_server_docs, "deploy": _mock_server_deploy}
 
 
 def connect_mcp(state: MCPState, name: str, builtin_snapshot=None) -> str:
-    factory = MOCK_SERVERS.get(name)
+    factory = state.servers.get(name)
     if not factory:
-        return f"Unknown server '{name}'. Available: {', '.join(MOCK_SERVERS)}"
+        available = ', '.join(state.servers)
+        if not available:
+            return f"Unknown server '{name}'. No MCP servers are configured; add them to ~/.pamu/mcp.json."
+        return f"Unknown server '{name}'. Available: {available}"
     with state.lock:
         if name in state.clients:
             return f"MCP server '{name}' already connected"
-        client = factory()
+        try:
+            client = factory()
+        except Exception as exc:
+            return f"Error connecting to MCP server '{name}': {type(exc).__name__}: {exc}"
         state.clients[name] = client
         if builtin_snapshot:
             try:
                 snapshot_mcp_tools(state, *builtin_snapshot())
             except ValueError as exc:
                 state.clients.pop(name, None)
+                close = getattr(client, "close", None)
+                if callable(close):
+                    close()
                 return f"Error connecting to MCP server '{name}': {exc}"
     tools = [tool["name"] for tool in client.tools]
     return f"Connected to MCP server '{name}'. Discovered {len(tools)} tools: {', '.join(tools)}"

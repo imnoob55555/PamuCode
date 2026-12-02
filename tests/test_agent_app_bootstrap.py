@@ -81,6 +81,7 @@ def test_environment_loading_does_not_mutate_process_and_allows_missing_files(
     assert dict(os.environ) == before
 
 
+@pytest.mark.real_global_settings_path
 def test_global_settings_path_uses_home_pamu_directory():
     import agent_app.bootstrap as bootstrap
 
@@ -348,7 +349,7 @@ def test_build_runtime_registers_every_owner_tool(tmp_path, monkeypatch):
     names = [tool["name"] for tool in tools]
 
     assert names == [
-        "bash", "read_file", "write_file", "edit_file", "glob", "load_skill",
+        "bash", "read_file", "write_file", "edit_file", "glob", "grep", "load_skill",
         "compact", "list_skills", "memory", "transcript_search", "transcript_read",
         "todo_write", "create_task", "list_tasks", "get_task",
         "claim_task", "complete_task", "schedule_cron", "list_crons",

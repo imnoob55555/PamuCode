@@ -162,7 +162,7 @@ print('EXIT_OK')
     results = [b for m in history if isinstance(m['content'], list)
                for b in m['content'] if b['type'] == 'tool_result']
     assert len(results) == 3
-    assert results[0]['content'] == 'private-output'
+    assert results[0]['content'] == 'private-output\n[exit code 7]' and results[0]['is_error']
     assert results[1]['is_error'] and 'CAPTURED_OUTPUT' in results[1]['content']
     assert results[2]['is_error'] and '未执行' in results[2]['content']
     time.sleep(.6)

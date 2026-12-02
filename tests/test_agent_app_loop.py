@@ -779,3 +779,60 @@ def test_turns_make_no_hidden_memory_model_calls(runtime_factory):
     assert runtime.llm.requests[0]["messages"][-1]["content"] == "please always use tabs"
     assert sorted(path.name for path in runtime.memory.root.iterdir()) == ["tabs.md"]
 
+
+
+def test_failed_tool_output_is_marked_as_error(runtime_factory):
+    runtime = runtime_factory([
+        tool_response("fail-1", "fail_tool", {}),
+        text_response("done"),
+    ])
+    runtime.tools.register(tool_schema("fail_tool"), lambda: "Error: something broke")
+    runtime.session.history.append({"role": "user", "content": "run"})
+
+    run_agent_loop(runtime)
+
+    assert tool_results(runtime)[-1]["is_error"] is True
+
+
+def multi_tool_response(*calls):
+    return types.SimpleNamespace(
+        stop_reason="tool_use",
+        content=[types.SimpleNamespace(type="tool_use", id=tool_id, name=name, input=tool_input)
+                 for tool_id, name, tool_input in calls],
+    )
+
+
+def test_consecutive_read_only_tools_run_concurrently_and_keep_result_order(runtime_factory):
+    import threading
+
+    runtime = runtime_factory([
+        multi_tool_response(("r1", "read_file", {"path": "a"}), ("r2", "grep", {"pattern": "b"}),
+                            ("w1", "write_file", {"path": "c"}), ("r3", "glob", {"pattern": "d"})),
+        text_response("done"),
+    ])
+    barrier = threading.Barrier(2, timeout=5)
+    threads = {}
+
+    def reader(name):
+        def handler(**kwargs):
+            threads[name] = threading.current_thread().name
+            if name in ("read_file", "grep"):
+                barrier.wait()  # Deadlocks (and times out) unless both run at once.
+            return f"{name}:{next(iter(kwargs.values()))}"
+        return handler
+
+    for name in ("read_file", "grep", "glob", "write_file"):
+        runtime.tools.register(tool_schema(name), reader(name))
+    blocked = []
+    runtime.hooks.register("PreToolUse", lambda block: blocked.append(block.id) or (
+        "Permission denied by user" if block.id == "r3" else None))
+    runtime.session.history.append({"role": "user", "content": "run"})
+
+    run_agent_loop(runtime)
+
+    results = tool_results(runtime)
+    assert [r["tool_use_id"] for r in results] == ["r1", "r2", "w1", "r3"]
+    assert [r["content"] for r in results[:3]] == ["read_file:a", "grep:b", "write_file:c"]
+    assert results[3]["is_error"] and results[3]["content"] == "Permission denied by user"
+    assert blocked == ["r1", "r2", "w1", "r3"]
+    assert threads["read_file"].startswith("pamu-tool") and threads["write_file"] == threading.main_thread().name

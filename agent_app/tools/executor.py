@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shlex
 
 MAX_IDENTICAL_TOOL_CALLS = 3
@@ -12,6 +13,16 @@ TOOL_REPEAT_ERROR = (
     '请依据现有结果继续，换一种方法，或向用户说明当前进展。'
 )
 TOOL_REPEAT_STOP = '模型连续请求已达到重复调用上限的工具，本轮已停止。可继续输入指令。'
+
+TOOL_ERROR_PREFIXES = ("Error", "Permission denied", "[HOOK]", "File change rejected", "Unknown tool", "MCP error")
+_EXIT_CODE = re.compile(r"\n\[exit code -?\d+\]\Z")
+
+
+def is_error_output(output) -> bool:
+    """Whether a handler's string result reports a failure the model should see as is_error."""
+    text = output if isinstance(output, str) else str(output)
+    return text.startswith(TOOL_ERROR_PREFIXES) or bool(_EXIT_CODE.search(text))
+
 
 _SHELL_SEPARATORS = ';&|()\n'
 _PACKAGE_MANAGERS = {'npm', 'pnpm', 'yarn', 'bun'}

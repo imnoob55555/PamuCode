@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from .. import theme
 from ..core.recovery import describe_model_error
 from ..logging_setup import get_logger
-from ..tools.executor import TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit
+from ..tools.executor import TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit, is_error_output
 
 LOGGER = get_logger("pamu.subagents")
 
@@ -111,14 +111,14 @@ def spawn_subagent(
             if blocked:
                 results.append({
                     "type": "tool_result", "tool_use_id": block.id,
-                    "content": str(blocked),
+                    "content": str(blocked), "is_error": True,
                 })
                 continue
             handler = handlers.get(block.name)
             output = handler(**block.input) if handler else f"Unknown: {block.name}"
             hooks.trigger("PostToolUse", block, output)
             result = {"type": "tool_result", "tool_use_id": block.id, "content": output}
-            if block.name in private_names and str(output).startswith("Error:"):
+            if is_error_output(output):
                 result["is_error"] = True
             results.append(result)
         messages.append({"role": "user", "content": results})

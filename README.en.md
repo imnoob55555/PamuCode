@@ -17,7 +17,7 @@ Version 0.1.0 is experimental and requires Python 3.13 or newer.
 - Tool calls render as `● Read(path)` with a `⎿` summary line, and edits show `+added −removed`. Streamed Markdown is formatted line by line with syntax-highlighted code blocks.
 - Planning and execution modes, `/undo` for file changes, `/rewind` for the conversation, resumable sessions, context compaction, and pinned constraints.
 - Cross-session memory with offline consolidation, todos, shared tasks, scheduled jobs, background commands, subagents, teammates, and Git worktrees.
-- Tool hooks, an MCP discovery scaffold, bounded headless execution, and an evaluation harness.
+- Tool hooks, stdio MCP servers, bounded headless execution, and an evaluation harness.
 
 ## Quick start
 
@@ -199,6 +199,20 @@ The directory name is the skill's identifier, and the frontmatter `name` works a
 
 Skills that come with the workspace (the three project directories above) go into the system prompt, so they load only after you trust them. PamuCode lists them and asks the first time it finds them, or you can run `/skill trust` later. Trust is stored per workspace in `~/.pamu/trusted_workspaces.json`, and adding or editing a project skill asks again. User-level skills are always trusted.
 
+### File tools
+
+`read_file` prefixes each line with its line number and a tab. `grep` searches file contents with a regular expression, skips binary files, `.git`, `.pamu`, and dependency or cache directories, and is available in planning mode. `edit_file` requires `old_text` to occur exactly once and reports an error when it matches several places, unless `replace_all` is set. When a shell command exits with a non-zero status, `[exit code N]` is appended to its output and the result is returned to the model as an error. Foreground commands time out after 120 seconds by default; the model can raise this to at most 600 seconds with the `timeout` parameter. Consecutive `read_file`, `glob`, and `grep` calls in one model response run concurrently.
+
+### MCP servers
+
+Declare stdio MCP servers in `~/.pamu/mcp.json`:
+
+```json
+{"mcpServers": {"github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_TOKEN": "..."}}}}
+```
+
+Only this user-level file is read; configuration inside a workspace never makes PamuCode start a process. The model connects to a server on demand with `connect_mcp`, after which the server's tools are offered as `mcp__<server>__<tool>`. Tools that do not declare `readOnlyHint` are treated as potentially destructive and ask before every call. Server stderr goes to `.pamu/logs/mcp-<server>.log`, and server processes are shut down on exit. When no server is configured, `connect_mcp` is not offered to the model.
+
 ### Background and scheduled work
 
 Background commands and teammates run independently of the conversation. Use `/background` to list them and `/stop <ID>` or `/stop all` to stop them.
@@ -230,11 +244,12 @@ Precedence, highest first:
 | `PAMU_TRUST_PROJECT_SKILLS` | `1` loads workspace skills without asking |
 | `PAMU_AUTO_MEMORY` | `on` (default) or `off`: the model can only read memory and nothing is consolidated on exit |
 | `PAMU_SHELL_APPROVAL` | `ask` (default) or `auto`. `auto` runs every shell command except the refused ones without asking, which is risky |
+| `PAMU_PROMPT_CACHE` | `auto` (default), `on`, or `off`. Prompt caching for the Anthropic Messages protocol: `auto` enables it only for the official Anthropic endpoint; set `on` for compatible services that accept `cache_control` |
 | `LOG_LEVEL` | Log verbosity |
 
 ## Headless execution and evaluation
 
-`pamu run` runs one task through the same loop as the interactive session, with explicit budgets. Its tools are limited to `bash`, `read_file`, `write_file`, `edit_file`, and `glob`, and `--allow-tool` narrows them further. It reads provider configuration from the process environment only, not from saved credentials or `.settings`.
+`pamu run` runs one task through the same loop as the interactive session, with explicit budgets. Its tools are limited to `bash`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`, and `--allow-tool` narrows them further. It reads provider configuration from the process environment only, not from saved credentials or `.settings`.
 
 ```bash
 pamu run --task-file /tmp/task.txt --output /tmp/pamu-run \

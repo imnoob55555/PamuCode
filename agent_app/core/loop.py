@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from .. import theme
 from ..features.background import (
@@ -24,7 +25,7 @@ from ..thinking import plan_request, strip_thinking_blocks
 from ..tools.builtin import resolve_tool_cwd
 from ..tools.visibility import offered_tools
 from ..tools.executor import (
-    TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit, execute_tool, should_run_background,
+    TOOL_REPEAT_ERROR, TOOL_REPEAT_STOP, ToolRepeatLimit, execute_tool, is_error_output, should_run_background,
 )
 from .compaction import persist_large_output
 from .context import append_user_text_blocks, build_context
@@ -46,6 +47,10 @@ CONTINUATION_PROMPT = (
     "no apology, no recap. Pick up mid-thought."
 )
 TEAM_GUARDED_TOOLS = {"bash", "write_file"}
+# Read-only builtins without prompts or shared mutable state run concurrently
+# when the model requests several of them in a row.
+PARALLEL_TOOLS = frozenset({"read_file", "glob", "grep"})
+MAX_PARALLEL_TOOLS = 8
 LOGGER = get_logger("pamu.loop")
 
 
@@ -379,156 +384,201 @@ def run_agent_loop(runtime: RuntimeContext) -> str | None:
             return
 
         session.rounds_since_todo += 1
-        results = []
-        result_message = {"role": "user", "content": results}
-
-        tool_blocks = {
-            _block_value(block, "id"): block
-            for block in response.content if _block_value(block, "type") == "tool_use"
-        }
-
-        def add_result(result):
-            text = str(result.get('content', ''))
-            runtime.hooks.trigger("ToolResult", tool_blocks.get(result["tool_use_id"]), result)
-            result_limit = min(4000, max(128, report.budget.input_limit * 15 // 100))
-            replacement = archive_result(runtime, text, result_limit)
-            if replacement != text:
-                result['content'] = replacement
-            if not results:
-                messages.append(result_message)
-            results.append(result)
-            checkpoint(runtime, tool_id=result["tool_use_id"], tool_status="completed")
-
-        compacted_now = False
-        repeated = 0
-        for block in response.content:
-            if _block_value(block, "type") != "tool_use":
-                continue
-            name = _block_value(block, "name")
-            tool_input = _block_value(block, "input", {})
-            tool_use_id = _block_value(block, "id")
-            LOGGER.info("tool_call name=%s", name)
-            if not repeat_limit.allow(name, tool_input):
-                repeated += 1
-                add_result({"type": "tool_result", "tool_use_id": tool_use_id,
-                            "content": TOOL_REPEAT_ERROR, "is_error": True})
-                continue
-            denied = tool_denial(session, name)
-            if denied:
-                add_result({"type": "tool_result", "tool_use_id": tool_use_id,
-                            "content": denied, "is_error": True})
-                continue
-            if runtime.config.headless:
-                runtime.hooks.trigger("PreToolUse", block)
-            if name == "compact":
-                checkpoint(runtime, tool_id=tool_use_id, tool_status="running")
-                # Pair every call before replacing history, including later calls
-                # deliberately skipped by the compact control tool.
-                completed_ids = {r["tool_use_id"] for r in results}
-                for pending in response.content:
-                    if _block_value(pending, "type") != "tool_use":
-                        continue
-                    pending_id = _block_value(pending, "id")
-                    if pending_id not in completed_ids:
-                        add_result({"type": "tool_result", "tool_use_id": pending_id,
-                                    "content": "会话上下文已压缩" if pending_id == tool_use_id else "上下文压缩，工具未执行",
-                                    "is_error": pending_id != tool_use_id})
-                try:
-                    compact(runtime, focus=tool_input.get('focus', ''), system=system, tools=tools, model=state.current_model)
-                except SessionError:
-                    raise
-                except ValueError as exc:
-                    print(f'上下文压缩：{exc}')
-                checkpoint(runtime)
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "[Compacted. Continue with summarized context.]"
-                        ),
-                    }
-                )
-                compacted_now = True
-                break
-
-            if budget is not None:
-                budget.record_tool_call()
-            runtime.hooks.trigger("ToolStart", block)
-            blocked = None if runtime.config.headless else runtime.hooks.trigger("PreToolUse", block)
-            if blocked:
-                add_result(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": tool_use_id,
-                        "content": str(blocked),
-                    }
-                )
-                continue
-
-            checkpoint(runtime, tool_id=tool_use_id, tool_status="running")
-            if not runtime.config.headless and should_run_background(name, tool_input):
-                limit = runtime.config.max_background_tasks
-                if running_task_count(runtime.background) >= limit:
-                    add_result({"type": "tool_result", "tool_use_id": tool_use_id, "is_error": True,
-                                "content": f"Error: 已有 {limit} 个后台命令在运行，达到上限 PAMU_MAX_BACKGROUND_TASKS。"
-                                           "请等待其中一个完成，或改为前台执行。"})
-                    continue
-                background_id = start_background_task(
-                    runtime.background,
-                    block,
-                    handlers,
-                    post_tool=lambda used_block, output: runtime.hooks.trigger(
-                        "PostToolUse", used_block, output
-                    ),
-                    persist_output=lambda used_id, output: persist_large_output(
-                        runtime.config, used_id, output
-                    ),
-                )
-                add_result(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": tool_use_id,
-                        "content": (
-                            f"[Background task {background_id} started] "
-                            f"Command: {tool_input.get('command', '')}. "
-                            "Result will be available when complete."
-                        ),
-                    }
-                )
-                continue
-
-            try:
-                output = execute_tool(block, handlers)
-            except CommandInterrupted as exc:
-                with protect_interrupt_cleanup():
-                    add_result({'type': 'tool_result', 'tool_use_id': tool_use_id,
-                                'content': str(exc), 'is_error': True})
-                raise
-            if name == "todo_write":
-                session.rounds_since_todo = 0
-            add_result(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": tool_use_id,
-                    "content": output,
-                }
-            )
-            runtime.hooks.trigger("PostToolUse", block, output)
-
-        stop_repeating = repeat_limit.should_stop(len(results), repeated)
-        if compacted_now:
+        outcome = _run_tool_batch(runtime, response.content, handlers, repeat_limit, budget,
+                                  report.budget.input_limit, system, tools, state.current_model)
+        if outcome == "compacted":
             continue
-        user_content = results
-        background_notifications = collect_background_results(runtime.background)
-        user_content.extend(
-            {"type": "text", "text": notification}
-            for notification in background_notifications
-        )
-        if not results:
-            messages.append({"role": "user", "content": user_content})
-        checkpoint(runtime)
-        if stop_repeating:
+        if outcome == "repeated_tool_calls":
             LOGGER.info("turn stopped after repeated tool calls")
             print(TOOL_REPEAT_STOP)
             _update_context(runtime)
             return "repeated_tool_calls"
+
+
+def _tool_error(tool_use_id, content) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": content, "is_error": True}
+
+
+def _run_concurrently(blocks, handlers) -> dict:
+    """Execute independent read-only calls in worker threads; results keyed by tool id."""
+    if len(blocks) <= 1:
+        return {_block_value(block, "id"): execute_tool(block, handlers) for block in blocks}
+    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_TOOLS, len(blocks)), thread_name_prefix="pamu-tool") as pool:
+        futures = {_block_value(block, "id"): pool.submit(execute_tool, block, handlers) for block in blocks}
+        return {tool_id: future.result() for tool_id, future in futures.items()}
+
+
+def _run_tool_batch(runtime, content, handlers, repeat_limit, budget, input_limit, system, tools, model) -> str | None:
+    """Execute one response's tool calls and append their results to history.
+
+    Returns ``"compacted"`` when the compact tool replaced history, and
+    ``"repeated_tool_calls"`` when the repeat limit stops the turn.
+    """
+    session = runtime.session
+    messages = session.history
+    results = []
+    result_message = {"role": "user", "content": results}
+    tool_uses = [block for block in content if _block_value(block, "type") == "tool_use"]
+    tool_blocks = {_block_value(block, "id"): block for block in tool_uses}
+    repeated = 0
+
+    def add_result(result):
+        text = str(result.get('content', ''))
+        runtime.hooks.trigger("ToolResult", tool_blocks.get(result["tool_use_id"]), result)
+        result_limit = min(4000, max(128, input_limit * 15 // 100))
+        replacement = archive_result(runtime, text, result_limit)
+        if replacement != text:
+            result['content'] = replacement
+        if not results:
+            messages.append(result_message)
+        results.append(result)
+        checkpoint(runtime, tool_id=result["tool_use_id"], tool_status="completed")
+
+    def screen(block):
+        """Checks that come before any side effect, including the compact control tool."""
+        nonlocal repeated
+        name, tool_input, tool_use_id = (_block_value(block, key) for key in ("name", "input", "id"))
+        LOGGER.info("tool_call name=%s", name)
+        if not repeat_limit.allow(name, tool_input or {}):
+            repeated += 1
+            return _tool_error(tool_use_id, TOOL_REPEAT_ERROR)
+        denied = tool_denial(session, name)
+        if denied:
+            return _tool_error(tool_use_id, denied)
+        if runtime.config.headless:
+            runtime.hooks.trigger("PreToolUse", block)
+        return None
+
+    def start(block):
+        """Count, announce and authorize a call; a returned result means it must not run."""
+        tool_use_id = _block_value(block, "id")
+        if budget is not None:
+            budget.record_tool_call()
+        runtime.hooks.trigger("ToolStart", block)
+        blocked = None if runtime.config.headless else runtime.hooks.trigger("PreToolUse", block)
+        if blocked:
+            return _tool_error(tool_use_id, str(blocked))
+        checkpoint(runtime, tool_id=tool_use_id, tool_status="running")
+        return None
+
+    def finish(block, output):
+        if _block_value(block, "name") == "todo_write":
+            session.rounds_since_todo = 0
+        result = {"type": "tool_result", "tool_use_id": _block_value(block, "id"), "content": output}
+        if is_error_output(output):
+            result["is_error"] = True
+        add_result(result)
+        runtime.hooks.trigger("PostToolUse", block, output)
+
+    def compact_now(block):
+        tool_use_id = _block_value(block, "id")
+        checkpoint(runtime, tool_id=tool_use_id, tool_status="running")
+        # Pair every call before replacing history, including later calls
+        # deliberately skipped by the compact control tool.
+        completed_ids = {r["tool_use_id"] for r in results}
+        for pending in tool_uses:
+            pending_id = _block_value(pending, "id")
+            if pending_id not in completed_ids:
+                add_result({"type": "tool_result", "tool_use_id": pending_id,
+                            "content": "会话上下文已压缩" if pending_id == tool_use_id else "上下文压缩，工具未执行",
+                            "is_error": pending_id != tool_use_id})
+        try:
+            compact(runtime, focus=(_block_value(block, "input") or {}).get('focus', ''), system=system, tools=tools, model=model)
+        except SessionError:
+            raise
+        except ValueError as exc:
+            print(f'上下文压缩：{exc}')
+        checkpoint(runtime)
+        messages.append({"role": "user", "content": "[Compacted. Continue with summarized context.]"})
+
+    def run_parallel(batch):
+        ready = {}
+        runnable = []
+        for block in batch:
+            early = screen(block) or start(block)
+            if early is None:
+                runnable.append(block)
+            else:
+                ready[_block_value(block, "id")] = early
+        outputs = _run_concurrently(runnable, handlers)
+        for block in batch:
+            tool_use_id = _block_value(block, "id")
+            if tool_use_id in ready:
+                add_result(ready[tool_use_id])
+            else:
+                finish(block, outputs[tool_use_id])
+
+    def run_background(block):
+        tool_use_id, tool_input = _block_value(block, "id"), _block_value(block, "input", {})
+        limit = runtime.config.max_background_tasks
+        if running_task_count(runtime.background) >= limit:
+            add_result(_tool_error(tool_use_id, f"Error: 已有 {limit} 个后台命令在运行，达到上限 PAMU_MAX_BACKGROUND_TASKS。"
+                                                "请等待其中一个完成，或改为前台执行。"))
+            return
+        background_id = start_background_task(
+            runtime.background,
+            block,
+            handlers,
+            post_tool=lambda used_block, output: runtime.hooks.trigger(
+                "PostToolUse", used_block, output
+            ),
+            persist_output=lambda used_id, output: persist_large_output(
+                runtime.config, used_id, output
+            ),
+        )
+        add_result(
+            {
+                "type": "tool_result",
+                "tool_use_id": tool_use_id,
+                "content": (
+                    f"[Background task {background_id} started] "
+                    f"Command: {tool_input.get('command', '')}. "
+                    "Result will be available when complete."
+                ),
+            }
+        )
+
+    index = 0
+    while index < len(tool_uses):
+        block = tool_uses[index]
+        name = _block_value(block, "name")
+        if name in PARALLEL_TOOLS:
+            end = index
+            while end < len(tool_uses) and _block_value(tool_uses[end], "name") in PARALLEL_TOOLS:
+                end += 1
+            run_parallel(tool_uses[index:end])
+            index = end
+            continue
+        index += 1
+        early = screen(block)
+        if early is not None:
+            add_result(early)
+            continue
+        if name == "compact":
+            compact_now(block)
+            repeat_limit.should_stop(len(results), repeated)
+            return "compacted"
+        early = start(block)
+        if early is not None:
+            add_result(early)
+            continue
+        if not runtime.config.headless and should_run_background(name, _block_value(block, "input", {})):
+            run_background(block)
+            continue
+        try:
+            output = execute_tool(block, handlers)
+        except CommandInterrupted as exc:
+            with protect_interrupt_cleanup():
+                add_result(_tool_error(_block_value(block, "id"), str(exc)))
+            raise
+        finish(block, output)
+
+    stop_repeating = repeat_limit.should_stop(len(results), repeated)
+    results.extend(
+        {"type": "text", "text": notification}
+        for notification in collect_background_results(runtime.background)
+    )
+    if not results:
+        messages.append({"role": "user", "content": results})
+    checkpoint(runtime)
+    return "repeated_tool_calls" if stop_repeating else None

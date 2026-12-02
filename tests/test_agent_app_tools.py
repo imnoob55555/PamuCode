@@ -123,7 +123,7 @@ def test_file_tools_use_explicit_root_and_cwd(tmp_path):
     assert run_write(tmp_path, "note.txt", "before\nafter", cwd=nested) == (
         "Wrote 12 bytes to note.txt"
     )
-    assert run_read(tmp_path, "note.txt", cwd=nested) == "before\nafter"
+    assert run_read(tmp_path, "note.txt", cwd=nested) == "1\tbefore\n2\tafter"
     assert run_edit(tmp_path, "note.txt", "before", "changed", cwd=nested) == (
         "Edited note.txt"
     )

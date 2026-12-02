@@ -25,6 +25,7 @@ from .features.background import (
     close_background_tasks, collect_background_results, describe_background_tasks, stop_background_tasks,
 )
 from .features.dreaming import maybe_dream_on_exit
+from .features.mcp import MCPState, close_mcp_clients
 from .features.sessions import checkpoint, interrupt_turn
 from .features.session_store import SessionError
 from .features import auth, skills
@@ -1262,6 +1263,9 @@ def main(
             coordinator = getattr(runtime, "sessions", None)
             try:
                 stop_threads(runtime, threads)
+                mcp_state = getattr(runtime, 'mcp', None)
+                if isinstance(mcp_state, MCPState):
+                    close_mcp_clients(mcp_state)
                 background = getattr(runtime, 'background', None)
                 if background is not None:
                     with protect_interrupt_cleanup():

@@ -14,7 +14,7 @@ from .. import theme
 from ..logging_setup import get_logger
 from ..rendering import approval_panel, blocked_notice, diff_block
 from ..security.command_policy import ASK, DENY, classify
-from .builtin import safe_path
+from .builtin import replace_once_or_all, safe_path
 
 LOGGER = get_logger("pamu.hooks")
 
@@ -211,9 +211,10 @@ def make_diff_preview_hook(root: Path, confirmation: Callable[[str], str], *, po
         else:
             old_value = block.input.get("old_text", "")
             new_value = block.input.get("new_text", "")
-            if old_value not in old_text:
+            try:
+                new_text = replace_once_or_all(old_text, old_value, new_value, bool(block.input.get("replace_all")))
+            except ValueError:
                 return None
-            new_text = old_text.replace(old_value, new_value, 1)
         diff = difflib.unified_diff(
             old_text.splitlines(), new_text.splitlines(),
             fromfile=f"{path}before", tofile=f"{path}after", lineterm="",

@@ -87,6 +87,7 @@ class AppConfig:
     max_teammates: int = 4
     max_background_tasks: int = 8
     auto_memory: bool = True
+    prompt_cache: str = "auto"
 
     @property
     def sessions_dir(self) -> Path:
@@ -129,6 +130,9 @@ class AppConfig:
         shell_approval = environment.get("PAMU_SHELL_APPROVAL", "ask").strip() or "ask"
         if shell_approval not in {"ask", "auto"}:
             raise ValueError("PAMU_SHELL_APPROVAL must be 'ask' or 'auto'")
+        prompt_cache = environment.get("PAMU_PROMPT_CACHE", "auto").strip().lower() or "auto"
+        if prompt_cache not in {"auto", "on", "off"}:
+            raise ValueError("PAMU_PROMPT_CACHE must be 'auto', 'on' or 'off'")
         root = repo_root.resolve()
         workspace = (workdir or repo_root).resolve()
         state_dir = workspace / ".pamu"
@@ -159,5 +163,6 @@ class AppConfig:
             sandbox_mode=sandbox,
             shell_approval=shell_approval,
             auto_memory=auto_memory == "on",
+            prompt_cache=prompt_cache,
             **limits,
         )

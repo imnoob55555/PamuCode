@@ -34,3 +34,6 @@ LOG_LEVEL=
 
 # 启动模型的上下文窗口（tokens）；留空采用已知规划值或明确标注的假设。
 PAMU_CONTEXT_WINDOW=
+
+# Anthropic Messages 提示缓存：auto（默认，仅官方地址）/ on / off。
+PAMU_PROMPT_CACHE=
